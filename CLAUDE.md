@@ -13,7 +13,7 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 `./build.sh` → `out/signed/rent-aligned-signed.apk`
 - 필요: Java 11+, `tools/apktool.jar`(2.11.1), `tools/uber-signer.jar`(1.3.0). 없으면 build.sh가 GitHub에서 받음.
 - 서명 키: `keys/rent-release.jks` (alias `rent`, 비밀번호 `rent1234`). **업데이트 설치(데이터 유지)를 하려면 반드시 같은 키로 서명.**
-- 앱을 고칠 때마다 `apktool.yml`의 versionCode를 올릴 것.
+- 앱을 고칠 때마다 `apktool.yml`의 versionCode·versionName 을 올리고, `assets/index.html` 의 `APP_VERSION` 도 같은 값으로 맞출 것 (`test/version.test.mjs` 가 확인).
 
 ## 데이터 모델 (localStorage `rentapp.v1`)
 `{props[], rooms[], tenants[], contracts[], payments[], meta{lastBackup}}`

@@ -116,6 +116,8 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 (function(){
 'use strict';
 var A = window.Android;
+/* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
+var APP_VERSION = '1.9.1';
 var KEY = 'rentapp.v1';
 
 /* ───────── 데이터 ───────── */
@@ -515,7 +517,7 @@ function viewMore(){
    '<div class="row tap" data-act="export"><div class="grow"><b>내보내기</b><div class="sub">납부·계약·공과금을 엑셀용으로 복사/공유</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="stats"><div class="grow"><b>월별 수입</b><div class="sub">월별로 받은 월세 합계</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="backup"><div class="grow"><b>백업 · 복원</b><div class="sub">데이터 내보내기 / 불러오기</div></div><span class="sub">›</span></div></div>'+
-   '<div class="sub" style="text-align:center;margin-top:18px">월세 관리 v1.6 · 모든 데이터는 이 휴대폰에만 저장돼요</div>';
+   '<div class="sub" style="text-align:center;margin-top:18px">월세 관리 v' + APP_VERSION + ' · 모든 데이터는 이 휴대폰에만 저장돼요</div>';
 }
 function viewProps(){
   if(!db.props.length) return '<div class="empty">등록된 건물이 없어요.<br>호실을 추가하면 기본 건물이 자동으로 만들어져요.</div>';
