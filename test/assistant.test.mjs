@@ -669,3 +669,161 @@ test('스냅샷: 비서 조회(op:query)는 그대로 동작한다 (폴백 경�
   assert.equal(await sheets(page), 0);
   await ctx.close();
 });
+
+/* ───────── 수리·하자 ───────── */
+const repairRec = (over = {}) => ({
+  id: 'x' + Math.random().toString(36).slice(2, 7), propId: 'p1', roomId: 'r101', title: '욕실 천장 누수', kind: '누수', urgent: false, status: 'req',
+  reportedOn: TODAY, schedOn: '', doneOn: '', vendor: '비밀설비', vendorTel: '010-7777-6666', cost: 0, payer: 'none', memo: '비밀수리메모', ...over,
+});
+const seedRepairs = (page, list) => page.evaluate((list) => { const d = window.__rent.db; d.repairs = list; window.__rent.db = d; }, list);
+
+test('수리: 비서 요청은 값이 채워진 등록 폼을 열고, 저장해야만 기록된다', async () => {
+  const { page, errors, ctx } = await openApp();
+  await send(page, cmd({ op: 'register_repair', room: '101호', title: '화장실 누수', kind: '누수', memo: '천장에서 물이 떨어져요', urgent: true }));
+  assert.match(await title(page), /수리·하자 등록/);
+  assert.equal(await page.inputValue('#f_title'), '화장실 누수');
+  assert.equal(await page.inputValue('#f_kind'), '누수');
+  assert.equal(await page.inputValue('#f_loc'), 'r:r101');
+  assert.equal(await page.isChecked('#f_urgent'), true);
+  assert.match(await page.locator('.sheet').innerText(), /비서가 전달한 요청/);
+  assert.equal(((await db(page)).repairs || []).length, 0, '저장 전에는 기록되지 않아야 함');
+  await page.click('[data-f=save]');
+  const d = await db(page);
+  assert.equal(d.repairs.length, 1);
+  assert.deepEqual({ t: d.repairs[0].title, r: d.repairs[0].roomId, p: d.repairs[0].propId, s: d.repairs[0].status, u: d.repairs[0].urgent }, { t: '화장실 누수', r: 'r101', p: 'p1', s: 'req', u: true });
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('수리: 건물 공용 등록, 제목 없음·없는 호실·건물 모호함은 안내만 한다', async () => {
+  const { page, ctx } = await openApp({ twoBuildings: true });
+  await send(page, cmd({ op: 'register_repair', building: '푸른빌라', title: '현관 공동등 고장' }));
+  assert.equal(await page.inputValue('#f_loc'), 'p:p2');
+  await page.click('[data-f=cancel]');
+  for (const bad of [{ room: '101', building: '행복빌라' }, { title: '' , room: '101', building: '행복빌라' }, { title: '누수', room: '999', building: '행복빌라' }, { title: '누수' }, { title: '누수', building: '없는빌라' }]) {
+    await send(page, cmd({ op: 'register_repair', ...bad }));
+    assert.match(await title(page), /수리·하자를 등록할 수 없어요/);
+    await page.click('.sheet [data-f]').catch(() => {});
+    while (await sheets(page)) { await page.keyboard.press('Escape'); await page.evaluate(() => document.querySelectorAll('.sheet-bg').forEach((e) => e.remove())); }
+  }
+  assert.equal(((await db(page)).repairs || []).length, 0);
+  await ctx.close();
+});
+
+test('수리: 화면에서 등록 → 일정 → 완료(비용) 흐름, 호실·홈·더보기에 반영', async () => {
+  const { page, errors, ctx } = await openApp();
+  await page.evaluate(() => window.__rent.acts.addRepair({ room: 'r101' }));
+  await page.fill('#f_title', '보일러 점검');
+  await page.selectOption('#f_kind', '보일러·난방');
+  await page.click('[data-f=save]');
+  let d = await db(page);
+  assert.equal(d.repairs.length, 1);
+  const id = d.repairs[0].id;
+  // 호실 상세에 수리 카드
+  await page.evaluate(() => window.__rent.acts.room({ id: 'r101' }));
+  assert.match(await page.locator('main').innerText(), /수리·하자[\s\S]*보일러 점검/);
+  // 홈에 처리 중 카드
+  await page.evaluate(() => { document.querySelector('[data-act=back]').click(); });
+  assert.match(await page.locator('main').innerText(), /처리 중인 수리·하자/);
+  // 일정 잡기
+  await page.evaluate((id) => window.__rent.acts.rstat({ id, s: 'sched' }), id);
+  await page.fill('#f_schedOn', TODAY);
+  await page.fill('#f_vendor', '한빛설비');
+  await page.click('[data-f=save]');
+  d = await db(page);
+  assert.equal(d.repairs[0].status, 'sched'); assert.equal(d.repairs[0].vendor, '한빛설비');
+  // 완료
+  await page.evaluate((id) => window.__rent.acts.rstat({ id, s: 'done' }), id);
+  await page.fill('#f_cost', '120000');
+  await page.selectOption('#f_payer', 'owner');
+  await page.click('[data-f=save]');
+  d = await db(page);
+  assert.deepEqual({ s: d.repairs[0].status, c: d.repairs[0].cost, p: d.repairs[0].payer, on: d.repairs[0].doneOn }, { s: 'done', c: 120000, p: 'owner', on: TODAY });
+  // 완료되면 홈의 처리 중 카드는 사라진다
+  await page.evaluate(() => { window.__rent.render(true); });
+  assert.ok(!/처리 중인 수리·하자/.test(await page.locator('main').innerText()));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('수리: 삭제하면 기록과 첨부 사진 메타가 함께 지워진다', async () => {
+  const { page, ctx } = await openApp();
+  const r = repairRec();
+  await seedRepairs(page, [r]);
+  await page.evaluate((r) => { const d = window.__rent.db; d.files = [{ id: 'f1', ownerId: r.id, kind: '하자 사진', date: '2026-11-01' }, { id: 'f2', ownerId: 'other', kind: '계약서', date: '2026-11-01' }]; window.__rent.db = d; }, r);
+  await page.evaluate((id) => window.__rent.acts.editRepair({ id }), r.id);
+  await page.click('[data-f=del]');
+  await page.click('.sheet [data-f=yes]');
+  const d = await db(page);
+  assert.equal(d.repairs.length, 0);
+  assert.deepEqual(d.files.map((f) => f.id), ['f2'], '다른 첨부는 그대로');
+  await ctx.close();
+});
+
+test('수리: 조회(op:query what=repairs) — 상태 필터, 정렬, 연락처·업체·메모 제외', async () => {
+  const { page, ctx } = await openApp();
+  await seedRepairs(page, [
+    repairRec({ id: 'a', title: '급한 누수', urgent: true, reportedOn: addDaysStr(-3) }),
+    repairRec({ id: 'b', title: '도배', kind: '도배·장판', roomId: '', status: 'done', doneOn: TODAY, cost: 80000, payer: 'owner' }),
+    repairRec({ id: 'c', title: '창문 잠금', kind: '창호·문', status: 'sched', schedOn: TODAY }),
+  ]);
+  const all = (await ask(page, { what: 'repairs' })).r;
+  assert.equal(all.ok, true);
+  assert.deepEqual(all.data.map((x) => x.title), ['급한 누수', '창문 잠금', '도배'], '처리 중(긴급 먼저) → 완료');
+  assert.equal(all.data[2].room, '(건물 공용)'); assert.equal(all.data[2].cost, 80000);
+  const open = (await ask(page, { what: 'repairs', status: 'open' })).r.data;
+  assert.deepEqual(open.map((x) => x.title), ['급한 누수', '창문 잠금']);
+  assert.deepEqual((await ask(page, { what: 'repairs', status: 'done' })).r.data.map((x) => x.title), ['도배']);
+  const bad = (await ask(page, { what: 'repairs', status: 'zzz' })).r;
+  assert.equal(bad.ok, false);
+  const raw = JSON.stringify(all);
+  for (const sct of ['010-7777-6666', '01077776666', '비밀설비', '비밀수리메모']) assert.ok(!raw.includes(sct), `조회 결과에 "${sct}" 이(가) 들어 있음`);
+  assert.equal((await ask(page, { what: 'overview' })).r.data.openRepairs, 2);
+  await ctx.close();
+});
+
+test('수리: 스냅샷의 repairs 가 조회 결과와 같고 개인정보가 없다', async () => {
+  const { page, ctx } = await openApp();
+  await seedRepairs(page, [repairRec({ title: '누수' }), repairRec({ title: '벽지', status: 'done', doneOn: TODAY, cost: 50000, payer: 'tenant' })]);
+  const { o, raw } = await snapshot(page);
+  const { r } = await ask(page, { what: 'repairs' });
+  assert.deepEqual(o.data.repairs, r.data);
+  assert.equal(o.data.overview.openRepairs, 1);
+  for (const sct of ['010-7777-6666', '비밀설비', '비밀수리메모']) assert.ok(!raw.includes(sct), `스냅샷에 "${sct}" 이(가) 들어 있음`);
+  await ctx.close();
+});
+
+test('수리: 화면 열기(show repairs)는 처리 중 목록을 연다, 잘못된 상태는 안내', async () => {
+  const { page, ctx } = await openApp();
+  await seedRepairs(page, [repairRec({ title: '누수' }), repairRec({ title: '끝난 일', status: 'done', doneOn: TODAY })]);
+  await send(page, cmd({ op: 'show', screen: 'repairs' }));
+  assert.equal(await page.locator('header.top h1').innerText(), '수리·하자');
+  const t = await page.locator('main').innerText();
+  assert.match(t, /누수/); assert.ok(!/끝난 일/.test(t));
+  await send(page, cmd({ op: 'show', screen: 'repairs', status: 'done' }));
+  assert.match(await page.locator('main').innerText(), /끝난 일/);
+  await send(page, cmd({ op: 'show', screen: 'repairs', status: 'nope' }));
+  assert.match(await title(page), /화면을 열 수 없어요/);
+  await ctx.close();
+});
+
+test('수리: 백업→복원 후에도 수리 기록이 유지되고, 예전 백업(repairs 없음)도 복원된다', async () => {
+  const { page, ctx } = await openApp();
+  await seedRepairs(page, [repairRec({ title: '누수' })]);
+  const json = await page.evaluate(() => JSON.stringify({ app: 'rentapp', version: 1, data: window.__rent.db }));
+  await page.evaluate(() => { const d = window.__rent.db; d.repairs = []; window.__rent.db = d; });
+  await page.evaluate(() => { window.__rent.acts.backup({}); });
+  await page.fill('#rest', json);
+  await page.evaluate(() => window.__rent.acts.doRestore());
+  await page.click('.sheet [data-f=yes]');
+  assert.equal((await db(page)).repairs.length, 1);
+  const old = JSON.parse(json); delete old.data.repairs;
+  await page.evaluate(() => { window.__rent.acts.backup({}); });
+  await page.fill('#rest', JSON.stringify(old));
+  await page.evaluate(() => window.__rent.acts.doRestore());
+  await page.click('.sheet [data-f=yes]');
+  assert.deepEqual((await db(page)).repairs, []);
+  await ctx.close();
+});
+
+function addDaysStr(n) { return ymd(addDays(n)); }

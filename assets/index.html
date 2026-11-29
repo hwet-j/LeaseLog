@@ -117,12 +117,12 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.9.1';
+var APP_VERSION = '1.10.0';
 var KEY = 'rentapp.v1';
 
 /* ───────── 데이터 ───────── */
 var SCHEMA=2;
-function blank(){ return {props:[],rooms:[],tenants:[],contracts:[],payments:[],utils:[],files:[],meta:{lastBackup:null,created:new Date().toISOString(),schema:SCHEMA}}; }
+function blank(){ return {props:[],rooms:[],tenants:[],contracts:[],payments:[],utils:[],repairs:[],files:[],meta:{lastBackup:null,created:new Date().toISOString(),schema:SCHEMA}}; }
 function load(){
   try{ var s=localStorage.getItem(KEY); if(s){ var d=Object.assign(blank(),JSON.parse(s));
     if(!d.meta) d.meta={}; if(d.meta.schema!==SCHEMA){ try{ localStorage.setItem(KEY+'.bak-v1',s); }catch(e){} migrate(d); try{ localStorage.setItem(KEY,JSON.stringify(d)); }catch(e){} }
@@ -277,6 +277,8 @@ function render(reset){
     else if(top.t==='stats'){ title='월별 수입'; sub='실제 입금된 금액 기준'; body=viewStats(); }
     else if(top.t==='backup'){ title='백업 · 복원'; body=viewBackup(); }
     else if(top.t==='utils'){ title='공과금'; sub='수도·전기·가스 등 검침 기록'; body=viewUtils(); fab='<button class="fab" data-act="addUtil">＋ 공과금 추가</button>'; }
+    else if(top.t==='repairs'){ title='수리·하자'; sub='호실별 · 건물 공용'; body=viewRepairs(); fab='<button class="fab" data-act="addRepair">＋ 수리·하자 등록</button>'; }
+    else if(top.t==='repair'){ var rp=byId(RP(),top.id); if(!rp){nav.stack.pop(); return render(true);} title='수리·하자'; sub=repairLoc(rp); body=viewRepair(rp); right='<button class="ib txt" data-act="editRepair" data-id="'+rp.id+'">편집</button>'; }
     else if(top.t==='export'){ title='내보내기'; sub='엑셀·구글시트에 붙여넣기'; body=viewExport(); }
     else if(top.t==='bcast'){ title='공지 문자'; sub='입주 중인 세입자 대상'; body=viewBcast(); }
   } else {
@@ -332,6 +334,10 @@ function viewHome(){
       h+='<div class="row tap" data-act="pay" data-c="'+x.c.id+'" data-ym="'+x.ym+'"><div class="grow"><b>'+esc(roomLabel(x.c))+'</b> · '+esc(ten.name||'')+'<div class="sub">'+kd(x.s.dd)+' · '+(x.s.days===0?'오늘':'D'+x.s.days)+'</div></div><div class="r"><b>'+man(x.s.remain)+'</b></div></div>'; });
     h+='</div>';
   }
+  var ro=RP().filter(repairOpen).sort(repairSort);
+  if(ro.length){
+    h+='<h2>처리 중인 수리·하자 <span class="chip c-late">'+ro.length+'건</span></h2><div class="card flat">'+ro.slice(0,4).map(function(r){ return repairRow(r); }).join('')+(ro.length>4? '<div class="row tap" data-act="repairs"><div class="grow sub">전체 보기</div><span class="sub">›</span></div>' : '')+'</div>';
+  }
   var ex=db.contracts.filter(function(c){return c.status==='active' && diff(t,c.end)<=60;}).sort(function(a,b){return a.end<b.end?-1:1;});
   if(ex.length){
     h+='<h2>계약 만기 임박 <span class="chip c-part">'+ex.length+'건</span></h2><div class="card flat">';
@@ -343,7 +349,7 @@ function viewHome(){
   if(vac.length){
     h+='<h2>공실 <span class="chip c-vac">'+vac.length+'호실</span></h2><div class="card"><div style="display:flex;flex-wrap:wrap;gap:8px">'+vac.map(function(r){return '<button class="btn sm line" data-act="room" data-id="'+r.id+'">'+esc(r.name)+'</button>';}).join('')+'</div></div>';
   }
-  if(!ar.length && !up.length && !ex.length && !bal.length) h+='<div class="empty">지금 처리할 알림이 없어요 👍</div>';
+  if(!ar.length && !up.length && !ex.length && !bal.length && !ro.length) h+='<div class="empty">지금 처리할 알림이 없어요 👍</div>';
   var lb=db.meta.lastBackup;
   if(db.rooms.length && (!lb || diff(lb.slice(0,10),t)>=30)) h+='<div class="banner" data-act="backup" style="cursor:pointer">'+(lb?'마지막 백업이 30일 넘었어요.':'아직 백업한 적이 없어요.')+' 휴대폰을 바꾸거나 앱을 지우면 데이터가 사라져요. <b>지금 백업하기 ›</b></div>';
   return h;
@@ -446,7 +452,8 @@ function viewRoom(r){
   h+='<div class="card"><div class="sub">'+esc(p?p.name:'')+(p&&p.addr?' · '+esc(p.addr):'')+'</div><div class="big2">'+esc(r.name)+'</div>'+(r.kind?'<div class="sub">'+esc(r.kind)+'</div>':'')+(p&&p.account?kv('입금 계좌',esc(p.account)):'')+'</div>';
   if(c){ h+=contractCard(c,'cur')+payListCard(c); }
   else h+='<div class="card"><div class="h">공실 <span class="chip c-vac">입주자 없음</span></div><div class="sub">입주 계약을 등록하면 월세 납부 내역을 관리할 수 있어요.</div><div class="btns"><button class="btn" data-act="newContract" data-room="'+r.id+'">입주 계약 등록</button></div></div>';
-  h+=notesCard('room',r.id,r.notes,'호실 특이사항','세입자가 바뀌어도 이 호실에 계속 남는 기록이에요. (누수, 도배·장판, 수리 이력 등)');
+  h+=notesCard('room',r.id,r.notes,'호실 특이사항','세입자가 바뀌어도 이 호실에 계속 남는 기록이에요. (호실 상태, 주의할 점 등)');
+  h+=repairsCard(r.id);
   var past=db.contracts.filter(function(x){return x.roomId===r.id && x.status!=='active';}).sort(function(a,b){return a.start<b.start?1:-1;});
   if(past.length){
     h+='<div class="card flat" style="margin-top:14px"><div class="h" style="padding-top:12px">이전 계약 이력</div>'+past.map(function(x){ var t=byId(db.tenants,x.tenantId)||{name:'(삭제됨)'};
@@ -514,6 +521,7 @@ function viewMore(){
    '<div class="row tap" data-act="props"><div class="grow"><b>건물 관리</b><div class="sub">건물명, 주소, 입금 계좌</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="bcast"><div class="grow"><b>공지 문자</b><div class="sub">입주 중인 세입자에게 공지를 개별 문자로 보내기</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="utils"><div class="grow"><b>공과금</b><div class="sub">수도·전기·가스 검침, 청구, 납부 확인</div></div><span class="sub">›</span></div>'+
+   '<div class="row tap" data-act="repairs"><div class="grow"><b>수리·하자</b><div class="sub">호실별·건물 공용 수리 기록, 업체, 비용'+(RP().filter(repairOpen).length? ' · <b style="color:var(--red)">처리 중 '+RP().filter(repairOpen).length+'건</b>' : '')+'</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="export"><div class="grow"><b>내보내기</b><div class="sub">납부·계약·공과금을 엑셀용으로 복사/공유</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="stats"><div class="grow"><b>월별 수입</b><div class="sub">월별로 받은 월세 합계</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="backup"><div class="grow"><b>백업 · 복원</b><div class="sub">데이터 내보내기 / 불러오기</div></div><span class="sub">›</span></div></div>'+
@@ -617,6 +625,128 @@ function utilForm(id,roomId){
     onDelete:u? function(){ closeSheet(); confirmBox('이 공과금 기록을 삭제할까요?','삭제',function(){ db.utils=db.utils.filter(function(x){return x!==u;}); save(); render(); toast('삭제했어요'); }); } : null});
 }
 
+/* ───────── 수리·하자 (호실별 · 건물 공용) ───────── */
+/** 예전 데이터·테스트에 repairs 가 없어도 안전하게 */
+function RP(){ return db.repairs||(db.repairs=[]); }
+var RKINDS=['누수','전기','보일러·난방','수도·배관','도배·장판','창호·문','가전·시설','기타'];
+var RSTAT={req:['접수','c-late'],sched:['수리 예정','c-part'],done:['완료','c-paid'],cancel:['취소','c-end']};
+var RPAYER={none:'부담 미정',owner:'집주인 부담',tenant:'세입자 부담'};
+function repairOpen(r){ return r.status==='req'||r.status==='sched'; }
+function repairProp(r){ var rm=r.roomId&&byId(db.rooms,r.roomId); return byId(db.props,rm? rm.propId : r.propId); }
+function repairLoc(r){ if(r.roomId) return roomName(r.roomId); var p=byId(db.props,r.propId); return (p? p.name : '(삭제된 건물)')+' 공용'; }
+function repairSort(a,b){
+  var oa=repairOpen(a)?0:1, ob=repairOpen(b)?0:1; if(oa!==ob) return oa-ob;
+  if(oa===0){ if(!!a.urgent!==!!b.urgent) return a.urgent?-1:1; return (a.reportedOn||'')<(b.reportedOn||'')?-1:(a.reportedOn||'')>(b.reportedOn||'')?1:0; }
+  var da=a.doneOn||a.reportedOn||'', dbb=b.doneOn||b.reportedOn||''; return da<dbb?1:da>dbb?-1:0;
+}
+function repairsOf(roomId){ return RP().filter(function(r){return r.roomId===roomId;}).sort(repairSort); }
+function repairRow(r,showLoc){
+  var st=RSTAT[r.status]||RSTAT.req;
+  var age=repairOpen(r)&&r.reportedOn? ' · '+Math.max(0,diff(r.reportedOn,today()))+'일째' : '';
+  return '<div class="row tap" data-act="repair" data-id="'+r.id+'"><div class="grow"><b>'+esc(r.title)+'</b> <span class="chip '+st[1]+'">'+st[0]+'</span>'+(r.urgent&&repairOpen(r)?' <span class="chip c-late">긴급</span>':'')+
+    '<div class="sub">'+(showLoc===false? '' : esc(repairLoc(r))+' · ')+esc(r.kind||'기타')+(r.reportedOn? ' · 접수 '+kds(r.reportedOn) : '')+age+(r.status==='sched'&&r.schedOn? ' · 예정 '+kds(r.schedOn) : '')+'</div></div>'+
+    (n0(r.cost)? '<div class="r">'+won(r.cost)+'</div>' : '')+'</div>';
+}
+function viewRepairs(){
+  var f=pf.rf||'open', pr=pf.rp||'all', all=RP().slice();
+  if(pr!=='all') all=all.filter(function(r){ var p=repairProp(r); return p&&p.id===pr; });
+  var open=all.filter(repairOpen), done=all.filter(function(r){return r.status==='done';}), yr=String(new Date().getFullYear()), own=0, ten=0;
+  done.forEach(function(r){ if((r.doneOn||'').slice(0,4)!==yr) return; if(r.payer==='tenant') ten+=n0(r.cost); else own+=n0(r.cost); });
+  var h='<div class="card"><div class="sub">처리 중인 수리·하자</div><div class="big">'+open.length+'건</div>'+kv('올해 수리비',won(own))+(ten? kv('세입자 부담',won(ten)) : '')+'</div>';
+  h+='<div class="chips" style="margin-bottom:10px">'+[['open','처리 중 '+open.length],['done','완료 '+done.length],['all','전체 '+all.length]].map(function(x){ return '<button class="chip '+(f===x[0]?'c-paid':'c-wait')+'" data-act="rf" data-f="'+x[0]+'">'+x[1]+'</button>'; }).join(' ')+'</div>';
+  if(db.props.length>1) h+='<div class="chips" style="margin-bottom:10px"><button class="chip '+(pr==='all'?'c-paid':'c-wait')+'" data-act="rp" data-p="all">전체 건물</button> '+db.props.map(function(p){ return '<button class="chip '+(pr===p.id?'c-paid':'c-wait')+'" data-act="rp" data-p="'+p.id+'">'+esc(p.name)+'</button>'; }).join(' ')+'</div>';
+  var list=(f==='open'? open : f==='done'? done : all).sort(repairSort);
+  if(!list.length) return h+'<div class="empty">'+(f==='open'? '처리 중인 수리·하자가 없어요 👍' : '기록이 없어요.')+'<br>아래 버튼으로 호실이나 건물 공용 시설의 문제를 등록해 보세요.</div>';
+  return h+'<div class="card flat">'+list.map(function(r){ return repairRow(r); }).join('')+'</div>';
+}
+function repairsCard(rid){
+  var l=repairsOf(rid), open=l.filter(repairOpen).length;
+  return '<div class="card flat" style="margin-top:14px"><div class="h" style="padding-top:12px">수리·하자 '+(open? '<span class="chip c-late">처리 중 '+open+'</span>' : '')+'</div>'+
+    (l.length? l.slice(0,5).map(function(r){ return repairRow(r,false); }).join('')+(l.length>5? '<div class="row tap" data-act="repairs"><div class="grow sub">전체 보기 ('+l.length+'건)</div><span class="sub">›</span></div>' : '') : '<div class="sub" style="padding:0 14px 8px">기록이 없어요. 누수·도배·보일러 같은 문제를 남겨 두면 세입자가 바뀌어도 이력이 이어져요.</div>')+
+    '<div class="btns" style="padding:8px 14px 14px"><button class="btn sm line" data-act="addRepair" data-room="'+rid+'">＋ 수리·하자 등록</button></div></div>';
+}
+function repairFilesCard(r){
+  var fl=db.files.filter(function(f){return f.ownerId===r.id;});
+  return '<div class="card"><div class="h">사진 <span class="sub">하자 · 수리 전후</span></div>'+
+    (fl.length? '<div class="thumbs">'+fl.map(function(f){ return '<div class="thumb" data-act="viewFile" data-id="'+f.id+'"><img data-fid="'+f.id+'" alt=""><span>'+esc(f.kind)+'</span></div>'; }).join('')+'</div>' : '')+
+    '<div class="btns"><button class="btn sm line" data-act="addFile" data-c="'+r.id+'" data-k="하자 사진">하자</button><button class="btn sm line" data-act="addFile" data-c="'+r.id+'" data-k="수리 전">수리 전</button><button class="btn sm line" data-act="addFile" data-c="'+r.id+'" data-k="수리 후">수리 후</button></div>'+
+    '<div class="sub" style="margin-top:6px">이 휴대폰에만 저장되고 백업에는 포함되지 않아요.</div></div>';
+}
+function viewRepair(r){
+  var st=RSTAT[r.status]||RSTAT.req;
+  var h='<div class="card"><div class="h">'+esc(r.title)+' <span class="chip '+st[1]+'">'+st[0]+'</span>'+(r.urgent&&repairOpen(r)?' <span class="chip c-late">긴급</span>':'')+'</div><div class="sub">'+esc(repairLoc(r))+' · '+esc(r.kind||'기타')+'</div>'+
+    kv('접수일',r.reportedOn? kd(r.reportedOn)+(repairOpen(r)? ' ('+Math.max(0,diff(r.reportedOn,today()))+'일째)' : '') : '')+kv('수리 예정일',r.schedOn? kd(r.schedOn) : '')+kv('완료일',r.doneOn? kd(r.doneOn) : '')+
+    kv('업체·기사님',esc(r.vendor||''))+kv('수리비',n0(r.cost)? won(r.cost) : '')+kv('비용 부담',(n0(r.cost)||r.payer==='owner'||r.payer==='tenant')? (RPAYER[r.payer]||'') : '')+
+    (r.memo? '<div class="sub" style="margin-top:8px">'+nl(r.memo)+'</div>' : '');
+  var acts_='';
+  if(digits(r.vendorTel)) acts_+='<button class="btn sm line" data-act="call" data-n="'+esc(r.vendorTel)+'">업체에 전화</button>';
+  var ten=null; if(r.roomId){ var ct=activeOf(r.roomId); ten=ct&&byId(db.tenants,ct.tenantId); }
+  if(r.payer==='tenant' && n0(r.cost) && ten && digits(ten.phone)) acts_+='<button class="btn sm line" data-act="rsms" data-id="'+r.id+'">세입자에게 비용 안내 문자</button>';
+  if(acts_) h+='<div class="acts" style="margin-top:10px">'+acts_+'</div>';
+  var btn=function(s,label,cls){ return '<button class="btn '+(cls||'sm line')+'" data-act="rstat" data-id="'+r.id+'" data-s="'+s+'">'+label+'</button>'; };
+  h+='<div class="btns" style="margin-top:12px">'+(r.status==='req'? btn('sched','수리 일정 잡기')+btn('done','바로 완료','sm') : r.status==='sched'? btn('done','완료 처리','sm')+btn('sched','일정 변경') : btn('req','다시 열기'))+(repairOpen(r)? btn('cancel','취소') : '')+'</div></div>';
+  return h+repairFilesCard(r);
+}
+function repairForm(id,pre){
+  var r=id? byId(RP(),id) : null;
+  var opts=[];
+  db.props.forEach(function(p){
+    opts.push(['p:'+p.id,p.name+' · 건물 공용']);
+    db.rooms.filter(function(x){return x.propId===p.id;}).sort(function(a,b){return natcmp(a.name,b.name);}).forEach(function(x){ opts.push(['r:'+x.id,(db.props.length>1? p.name+' ' : '')+x.name]); });
+  });
+  if(!opts.length){ toast('먼저 호실을 추가해 주세요'); return; }
+  pre=pre||{};
+  var vals=r? Object.assign({},r,{loc:r.roomId? 'r:'+r.roomId : 'p:'+r.propId}) :
+    Object.assign({kind:'기타',status:'req',reportedOn:today(),payer:'none'},{title:pre.title||'',kind:pre.kind||'기타',memo:pre.memo||'',urgent:!!pre.urgent,loc:pre.roomId? 'r:'+pre.roomId : pre.propId? 'p:'+pre.propId : opts[0][0]});
+  openForm({title:r? '수리·하자 수정' : '수리·하자 등록',sub:pre.note,values:vals,fields:[
+    {k:'loc',l:'위치 (호실 또는 건물 공용)',type:'select',opts:opts},
+    {k:'title',l:'무엇이 문제인가요',req:1,ph:'예: 욕실 천장 누수'},
+    {k:'kind',l:'분류',type:'select',opts:RKINDS.map(function(k){return [k,k];})},
+    {k:'urgent',l:'긴급 (바로 처리해야 해요)',type:'check'},
+    {k:'status',l:'상태',type:'select',opts:[['req','접수'],['sched','수리 예정'],['done','완료'],['cancel','취소']]},
+    {k:'reportedOn',l:'접수일',type:'date'},
+    {k:'schedOn',l:'수리 예정일',type:'date',showIf:['status','sched']},
+    {k:'doneOn',l:'완료일',type:'date',showIf:['status','done'],hint:'비워 두면 오늘로 저장돼요.'},
+    {k:'vendor',l:'업체·기사님',ph:'예: ○○설비'},
+    {k:'vendorTel',l:'업체 연락처',type:'tel'},
+    {k:'cost',l:'수리비 (원)',type:'money'},
+    {k:'payer',l:'비용 부담',type:'select',opts:Object.keys(RPAYER).map(function(k){return [k,RPAYER[k]];})},
+    {k:'memo',l:'내용 · 메모',type:'textarea',ph:'증상, 위치, 확인한 내용'}],
+    onSave:function(v){
+      var rid=v.loc.indexOf('r:')===0? v.loc.slice(2) : '', pid=v.loc.slice(2);
+      if(rid){ var rm=byId(db.rooms,rid); pid=rm? rm.propId : ''; }
+      var rec={propId:pid,roomId:rid,title:v.title,kind:v.kind,urgent:!!v.urgent,status:v.status,reportedOn:v.reportedOn||today(),schedOn:v.schedOn||'',doneOn:v.doneOn||'',vendor:v.vendor,vendorTel:v.vendorTel,cost:v.cost,payer:v.payer,memo:v.memo};
+      if(rec.status==='done'&&!rec.doneOn) rec.doneOn=today();
+      if(r) Object.assign(r,rec); else { rec.id=uid(); RP().push(rec); }
+      save(); render(); toast('저장했어요'); },
+    onDelete:r? function(){ closeSheet(); confirmBox('이 수리·하자 기록을 삭제할까요?','삭제',function(){
+      db.files.filter(function(f){return f.ownerId===r.id;}).forEach(function(f){ fdel(f.id); });
+      db.files=db.files.filter(function(f){return f.ownerId!==r.id;}); db.repairs=RP().filter(function(x){return x!==r;});
+      var top=nav.stack[nav.stack.length-1]; if(top&&top.t==='repair') nav.stack.pop();
+      save(); render(true); toast('삭제했어요'); }); } : null});
+}
+/** 상태 바꾸기: 일정 잡기(예정일) · 완료(완료일·비용·부담) · 취소 · 다시 열기 */
+function repairStatus(r,s){
+  if(s==='sched'){
+    openForm({title:'수리 일정',values:{schedOn:r.schedOn||addD(today(),1),vendor:r.vendor||'',vendorTel:r.vendorTel||''},fields:[
+      {k:'schedOn',l:'수리 예정일',type:'date',req:1},{k:'vendor',l:'업체·기사님'},{k:'vendorTel',l:'업체 연락처',type:'tel'}],
+      onSave:function(v){ r.status='sched'; r.schedOn=v.schedOn; r.vendor=v.vendor; r.vendorTel=v.vendorTel; save(); render(); toast('수리 일정을 저장했어요'); }});
+  } else if(s==='done'){
+    openForm({title:'수리 완료',values:{doneOn:today(),cost:r.cost||0,payer:r.payer||'none'},fields:[
+      {k:'doneOn',l:'완료일',type:'date',req:1},{k:'cost',l:'수리비 (원)',type:'money'},
+      {k:'payer',l:'비용 부담',type:'select',opts:Object.keys(RPAYER).map(function(k){return [k,RPAYER[k]];})}],
+      onSave:function(v){ r.status='done'; r.doneOn=v.doneOn; r.cost=v.cost; r.payer=v.payer; save(); render(); toast('완료로 저장했어요'); }});
+  } else if(s==='cancel'){
+    confirmBox('이 수리·하자를 취소로 표시할까요?','취소 처리',function(){ r.status='cancel'; save(); render(); toast('취소로 표시했어요'); });
+  } else if(s==='req'){ r.status='req'; r.doneOn=''; save(); render(); toast('다시 열었어요'); }
+}
+function exRepairs(){
+  var rows=[['건물','호실','제목','분류','상태','긴급','접수일','예정일','완료일','업체','수리비','부담','메모']];
+  RP().slice().sort(function(a,b){ return (a.reportedOn||'')<(b.reportedOn||'')?-1:1; }).forEach(function(r){ var p=repairProp(r);
+    rows.push([p? p.name : '',r.roomId? (byId(db.rooms,r.roomId)||{}).name||'' : '(건물 공용)',r.title,r.kind||'',(RSTAT[r.status]||[''])[0],r.urgent?'긴급':'',r.reportedOn||'',r.schedOn||'',r.doneOn||'',r.vendor||'',n0(r.cost),RPAYER[r.payer]||'',r.memo||'']); });
+  return rows;
+}
+
 /* ───────── 내보내기 (엑셀/구글시트에 붙여넣기용 탭 구분 텍스트) ───────── */
 function tsvCell(v){ return String(v==null?'':v).replace(/[\t\r\n]+/g,' '); }
 function tsv(rows){ return rows.map(function(r){ return r.map(tsvCell).join('\t'); }).join('\n'); }
@@ -641,7 +771,7 @@ function exUtils(){
     rows.push([propNameOf(u.roomId),(byId(db.rooms,u.roomId)||{}).name||'',u.kind,u.ym,n0(u.prev),n0(u.cur),n0(u.amount),u.paidOn||'',u.note||'']); });
   return rows;
 }
-var EXPORTS={pay:['납부 내역','기간별 청구·입금·미납 현황',exPayments],con:['계약 목록','세입자·보증금·월세·만기',exContracts],utl:['공과금','검침·청구·수금 내역',exUtils]};
+var EXPORTS={rep:['수리·하자','접수·처리·비용·업체',exRepairs],pay:['납부 내역','기간별 청구·입금·미납 현황',exPayments],con:['계약 목록','세입자·보증금·월세·만기',exContracts],utl:['공과금','검침·청구·수금 내역',exUtils]};
 function viewExport(){
   return '<div class="banner">복사한 내용을 <b>엑셀 · 구글 시트</b>에서 붙여넣기(Ctrl+V) 하면 칸이 나뉘어 들어가요. 메일·메신저로 공유할 수도 있어요.</div>'+
     Object.keys(EXPORTS).map(function(k){ var e=EXPORTS[k]; var n=e[2]().length-1;
@@ -886,6 +1016,14 @@ var acts={
   contract:function(d){ go({t:'contract',id:d.id}); },
   props:function(){ go({t:'props'}); },
   stats:function(){ go({t:'stats'}); },
+  repairs:function(){ go({t:'repairs'}); },
+  repair:function(d){ go({t:'repair',id:d.id}); },
+  addRepair:function(d){ repairForm(null,{roomId:d.room,propId:d.prop}); },
+  editRepair:function(d){ repairForm(d.id); },
+  rstat:function(d){ var r=byId(RP(),d.id); if(r) repairStatus(r,d.s); },
+  rf:function(d){ pf.rf=d.f; render(); },
+  rp:function(d){ pf.rp=d.p; render(); },
+  rsms:function(d){ var r=byId(RP(),d.id), ct=r&&r.roomId&&activeOf(r.roomId), t=ct&&byId(db.tenants,ct.tenantId); if(!t||!digits(t.phone)) return; openUri('sms:'+digits(t.phone)+'?body='+encodeURIComponent('[수리비 안내] '+repairLoc(r)+' "'+r.title+'" 수리비 '+won(r.cost)+'이(가) 발생했어요. 세입자 부담 건이라 안내드려요.')); },
   backup:function(){ go({t:'backup'}); },
   addRoom:function(){ roomForm(); },
   editRoom:function(d){ roomForm(d.id); },
@@ -988,7 +1126,7 @@ document.addEventListener('click',function(e){
  * 비서 앱이 rentmanager://assistant?cmd=<JSON> 으로 요청을 보내면, 값이 채워진 기존 폼을 열어 준다.
  * - 자동 저장 없음: 사용자가 폼의 저장 버튼을 눌러야 반영된다.
  * - 폼/화면 열기 요청은 데이터를 돌려주지 않는다. 읽기는 op:'query' 만 (아래 '비서 조회').
- * - 요청 형식: {v:1, id, ts, op:'record_payment'|'register_tenant'|'show'|'query', ...}  (id 중복·10분 경과 요청은 무시)
+ * - 요청 형식: {v:1, id, ts, op:'record_payment'|'register_tenant'|'register_repair'|'show'|'query', ...}  (id 중복·10분 경과 요청은 무시)
  */
 var ASSIST_TTL=10*60*1000, ASSIST_LAST='rentapp.assist.last';
 function infoBox(title,msg){
@@ -1026,6 +1164,22 @@ function aPayment(c){
   }
   openPay(ct.id,ym,{paidOn:paidOn,amount:amount,memo:aStr(c.memo,100),note:'비서가 전달한 요청이에요. 내용을 확인하고 저장하세요.'});
 }
+/** 수리·하자 등록: 값이 채워진 등록 폼을 열 뿐 자동 저장하지 않는다 */
+function aRepair(c){
+  var T='수리·하자를 등록할 수 없어요';
+  var title=aStr(c.title,60); if(!title) return infoBox(T,'무엇이 문제인지(제목)가 필요해요.');
+  var pre={title:title,memo:aStr(c.memo,300),note:'비서가 전달한 요청이에요. 내용을 확인하고 저장하세요.'};
+  var kind=aStr(c.kind,20); if(kind&&RKINDS.indexOf(kind)>=0) pre.kind=kind;
+  if(c.urgent===true) pre.urgent=true;
+  if(c.room!=null){ var rm=findRoom(aStr(c.room,30),aStr(c.building,40)); if(rm.err) return infoBox(T,rm.err); pre.roomId=rm.room.id; }
+  else if(c.building!=null){
+    var b=normName(aStr(c.building,40)), p=db.props.filter(function(x){ return normName(x.name)===b; })[0];
+    if(!p) return infoBox(T,'"'+aStr(c.building,40)+'" 건물을 찾을 수 없어요.\n등록된 건물: '+(db.props.map(function(x){return x.name;}).join(', ')||'없음'));
+    pre.propId=p.id;
+  } else if(db.props.length>1) return infoBox(T,'어느 호실 또는 건물인지 알려 주세요.');
+  if(!db.rooms.length) return infoBox(T,'먼저 호실을 등록해 주세요.');
+  repairForm(null,pre);
+}
 var SHOW_TABS=['home','rooms','tenants'];
 /** 화면 열기: 데이터를 바꾸지 않는 조회용 요청 (월 수입, 납부 내역 등). 열어 주기만 하고 비서에게 값을 돌려주지 않는다. */
 function aShow(c){
@@ -1043,6 +1197,10 @@ function aShow(c){
     setTab('pay');
   } else if(SHOW_TABS.indexOf(s)>=0){ setTab(s); }
   else if(s==='utilities'){ nav.tab='more'; nav.stack=[{t:'utils'}]; render(true); }
+  else if(s==='repairs'){
+    if(c.status!=null){ var rst=aStr(c.status,10); if(['open','done','all'].indexOf(rst)<0) return infoBox(T,'상태가 올바르지 않아요. (open, done, all)'); pf.rf=rst; }
+    nav.tab='more'; nav.stack=[{t:'repairs'}]; render(true);
+  }
   else infoBox(T,'지원하지 않는 화면이에요: '+(s||'(없음)'));
 }
 function aTenant(c){
@@ -1085,7 +1243,7 @@ function qOverview(){
   exp.sort(function(a,b){ return a.end<b.end?-1:1; });
   var ar=arrears(), st={};
   var out={month:cur, rooms:db.rooms.length, occupied:occ, vacant:vac.length, vacantRooms:qCap(vac,st), receivedThisMonth:got, expectedThisMonth:bill,
-    unpaidCount:ar.length, unpaidTotal:ar.reduce(function(a,x){return a+x.s.remain;},0), expiring:qCap(exp,st)};
+    unpaidCount:ar.length, unpaidTotal:ar.reduce(function(a,x){return a+x.s.remain;},0), expiring:qCap(exp,st), openRepairs:RP().filter(repairOpen).length};
   if(st.truncated) out.truncated=true; return out;
 }
 function qIncome(y){
@@ -1120,6 +1278,13 @@ function qTenants(){
   rows.sort(function(a,b){ return (a.status===b.status? 0 : a.status==='active'?-1:1) || natcmp(a.name,b.name); });
   var st={}, list=qCap(rows,st); return st.truncated? {items:list,truncated:true} : list;
 }
+/** 수리·하자 조회: 연락처·업체·메모는 넣지 않는다. status = open|done|all */
+function qRepairs(status){
+  var rows=RP().filter(function(r){ return status==='open'? repairOpen(r) : status==='done'? r.status==='done' : true; }).sort(repairSort).map(function(r){
+    var p=repairProp(r), o={building:p? p.name : '', room:r.roomId? (byId(db.rooms,r.roomId)||{}).name||'(삭제된 호실)' : '(건물 공용)', title:r.title, kind:r.kind||'기타', status:r.status, reportedOn:r.reportedOn||''};
+    if(r.urgent) o.urgent=true; if(r.schedOn) o.scheduledOn=r.schedOn; if(r.doneOn) o.doneOn=r.doneOn; if(n0(r.cost)){ o.cost=n0(r.cost); o.payer=r.payer||'none'; } return o; });
+  var st={}, list=qCap(rows,st); return st.truncated? {items:list,truncated:true} : list;
+}
 function qSend(id,obj){
   var json=JSON.stringify(obj);
   if(json.length>Q_MAX_BYTES) json=JSON.stringify({ok:false,error:'결과가 너무 커요. 범위를 좁혀 다시 요청해 주세요.'});
@@ -1143,6 +1308,11 @@ function aQuery(id,c){
     }
     else if(what==='rooms') data=qRooms();
     else if(what==='tenants') data=qTenants();
+    else if(what==='repairs'){
+      var rs=c.status==null? 'all' : aStr(c.status,10);
+      if(['open','done','all'].indexOf(rs)<0) return qSend(id,{ok:false,error:'상태가 올바르지 않아요. (open, done, all)'});
+      data=qRepairs(rs);
+    }
     else return qSend(id,{ok:false,error:'지원하지 않는 조회예요: '+(what||'(없음)')});
   }catch(e){ return qSend(id,{ok:false,error:'조회 중 오류가 났어요.'}); }
   qSend(id,{ok:true,what:what,data:data});
@@ -1158,7 +1328,7 @@ function buildSnapshot(){
   db.payments.forEach(function(p){ if(!p.paidOn) return; var y=Number(p.paidOn.slice(0,4)); if(y>=2000&&y<=2100) ys[y]=1; if(/^\d{4}-\d{2}/.test(p.paidOn)) ms[p.paidOn.slice(0,7)]=1; });
   var years=Object.keys(ys).map(Number).sort(function(a,b){return b-a;}).slice(0,SNAP_YEARS);
   var months=Object.keys(ms).sort().reverse().slice(0,SNAP_MONTHS);
-  var data={overview:qOverview(), income:{}, unpaid:qUnpaid(), payments:{}, rooms:qRooms(), tenants:qTenants()};
+  var data={overview:qOverview(), income:{}, unpaid:qUnpaid(), payments:{}, rooms:qRooms(), tenants:qTenants(), repairs:qRepairs('all')};
   years.forEach(function(y){ data.income[String(y)]=qIncome(y); });
   months.forEach(function(m){ data.payments[m]=qPayments(m); });
   var snap={v:1,app:'leaselog',ts:Date.now(),data:data};
@@ -1190,6 +1360,7 @@ window.__assistant=function(c){
     while(modals.length) closeSheet();
     if(c.op==='record_payment') aPayment(c);
     else if(c.op==='register_tenant') aTenant(c);
+    else if(c.op==='register_repair') aRepair(c);
     else if(c.op==='show') aShow(c);
     else infoBox('비서 요청을 처리할 수 없어요','지원하지 않는 작업이에요: '+aStr(String(c.op),30));
   }catch(e){ infoBox('비서 요청 처리 중 오류',String(e&&e.message||e)); }
