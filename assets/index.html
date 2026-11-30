@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.10.0';
+var APP_VERSION = '1.11.0';
 var KEY = 'rentapp.v1';
 
 /* ───────── 데이터 ───────── */
@@ -1124,7 +1124,7 @@ document.addEventListener('click',function(e){
 
 /* ───────── AI 비서 연동 ─────────
  * 비서 앱이 rentmanager://assistant?cmd=<JSON> 으로 요청을 보내면, 값이 채워진 기존 폼을 열어 준다.
- * - 자동 저장 없음: 사용자가 폼의 저장 버튼을 눌러야 반영된다.
+ * - 기본은 자동 저장 없음(폼의 저장 버튼). 단 record_payment·register_repair 는 auto:true 이면 폼 없이 바로 저장하고 결과를 qSend 로 돌려준다.
  * - 폼/화면 열기 요청은 데이터를 돌려주지 않는다. 읽기는 op:'query' 만 (아래 '비서 조회').
  * - 요청 형식: {v:1, id, ts, op:'record_payment'|'register_tenant'|'register_repair'|'show'|'query', ...}  (id 중복·10분 경과 요청은 무시)
  */
@@ -1148,36 +1148,52 @@ function findRoom(name,building){
   if(list.length>1) return {err:'"'+name+'" 호실이 여러 건물에 있어요. 건물 이름을 함께 알려 주세요.\n'+list.map(function(r){return roomName(r.id);}).join(', ')};
   return {room:list[0]};
 }
-function aPayment(c){
-  var T='납부를 등록할 수 없어요';
-  var rm=findRoom(aStr(c.room,30),aStr(c.building,40)); if(rm.err) return infoBox(T,rm.err);
-  var ct=activeOf(rm.room.id); if(!ct) return infoBox(T,roomName(rm.room.id)+'에 입주 중인 계약이 없어요.');
-  var amount=aMoney(c.amount); if(!(amount>0)) return infoBox(T,'금액이 올바르지 않아요.');
-  var paidOn=c.paidOn==null? today() : aDate(c.paidOn); if(!paidOn) return infoBox(T,'날짜 형식이 올바르지 않아요. (YYYY-MM-DD)');
+function aPayment(c,id){
+  var T='납부를 등록할 수 없어요', auto=c.auto===true&&!!id;
+  function fail(m){ if(auto){ qSend(id,{ok:false,error:m}); } else infoBox(T,m); }
+  var rm=findRoom(aStr(c.room,30),aStr(c.building,40)); if(rm.err) return fail(rm.err);
+  var ct=activeOf(rm.room.id); if(!ct) return fail(roomName(rm.room.id)+'에 입주 중인 계약이 없어요.');
+  var amount=aMoney(c.amount); if(!(amount>0)) return fail('금액이 올바르지 않아요.');
+  var paidOn=c.paidOn==null? today() : aDate(c.paidOn); if(!paidOn) return fail('날짜 형식이 올바르지 않아요. (YYYY-MM-DD)');
   var months=allMonths(ct), ym=aYm(c.period);
-  if(c.period!=null && !ym) return infoBox(T,'월분 형식이 올바르지 않아요. (YYYY-MM)');
-  if(ym){ if(months.indexOf(ym)<0) return infoBox(T,ymLabel(ym)+'은(는) 이 계약의 청구 기간이 아니에요.'); }
+  if(c.period!=null && !ym) return fail('월분 형식이 올바르지 않아요. (YYYY-MM)');
+  if(ym){ if(months.indexOf(ym)<0) return fail(ymLabel(ym)+'은(는) 이 계약의 청구 기간이 아니에요.'); }
   else {
     var unpaid=months.filter(function(m){ return mstat(ct,m).remain>0; });
-    if(!unpaid.length) return infoBox(T,roomName(rm.room.id)+'의 모든 청구월이 이미 완납이에요. 월분을 지정해 다시 요청해 주세요.');
+    if(!unpaid.length) return fail(roomName(rm.room.id)+'의 모든 청구월이 이미 완납이에요. 월분을 지정해 다시 요청해 주세요.');
     ym=unpaid[0];
+  }
+  if(auto){
+    /* 같은 입금이 이미 있으면 다시 넣지 않는다 (비서가 같은 요청을 다시 보낸 경우) */
+    var dup=payFor(ct,ym).filter(function(p){ return p.paidOn===paidOn && Number(p.amount)===amount; })[0];
+    if(!dup){ db.payments.push({id:uid(),contractId:ct.id,ym:ym,paidOn:paidOn,amount:amount,memo:aStr(c.memo,100)}); save(); render(); }
+    var s2=mstat(ct,ym);
+    return qSend(id,{ok:true,what:'record_payment',data:{room:roomName(rm.room.id),period:periodLabel(ct,ym),paidOn:paidOn,amount:amount,duplicate:!!dup,billed:s2.due,remaining:s2.remain,status:s2.remain<=0?'paid':'partial'}});
   }
   openPay(ct.id,ym,{paidOn:paidOn,amount:amount,memo:aStr(c.memo,100),note:'비서가 전달한 요청이에요. 내용을 확인하고 저장하세요.'});
 }
 /** 수리·하자 등록: 값이 채워진 등록 폼을 열 뿐 자동 저장하지 않는다 */
-function aRepair(c){
-  var T='수리·하자를 등록할 수 없어요';
-  var title=aStr(c.title,60); if(!title) return infoBox(T,'무엇이 문제인지(제목)가 필요해요.');
+function aRepair(c,id){
+  var T='수리·하자를 등록할 수 없어요', auto=c.auto===true&&!!id;
+  function fail(m){ if(auto){ qSend(id,{ok:false,error:m}); } else infoBox(T,m); }
+  var title=aStr(c.title,60); if(!title) return fail('무엇이 문제인지(제목)가 필요해요.');
   var pre={title:title,memo:aStr(c.memo,300),note:'비서가 전달한 요청이에요. 내용을 확인하고 저장하세요.'};
   var kind=aStr(c.kind,20); if(kind&&RKINDS.indexOf(kind)>=0) pre.kind=kind;
   if(c.urgent===true) pre.urgent=true;
-  if(c.room!=null){ var rm=findRoom(aStr(c.room,30),aStr(c.building,40)); if(rm.err) return infoBox(T,rm.err); pre.roomId=rm.room.id; }
+  if(c.room!=null){ var rm=findRoom(aStr(c.room,30),aStr(c.building,40)); if(rm.err) return fail(rm.err); pre.roomId=rm.room.id; }
   else if(c.building!=null){
     var b=normName(aStr(c.building,40)), p=db.props.filter(function(x){ return normName(x.name)===b; })[0];
-    if(!p) return infoBox(T,'"'+aStr(c.building,40)+'" 건물을 찾을 수 없어요.\n등록된 건물: '+(db.props.map(function(x){return x.name;}).join(', ')||'없음'));
+    if(!p) return fail('"'+aStr(c.building,40)+'" 건물을 찾을 수 없어요.\n등록된 건물: '+(db.props.map(function(x){return x.name;}).join(', ')||'없음'));
     pre.propId=p.id;
-  } else if(db.props.length>1) return infoBox(T,'어느 호실 또는 건물인지 알려 주세요.');
-  if(!db.rooms.length) return infoBox(T,'먼저 호실을 등록해 주세요.');
+  } else if(db.props.length>1) return fail('어느 호실 또는 건물인지 알려 주세요.');
+  if(!db.rooms.length) return fail('먼저 호실을 등록해 주세요.');
+  if(auto){
+    var rm2=pre.roomId? byId(db.rooms,pre.roomId) : null, pid2=rm2? rm2.propId : (pre.propId||(db.props[0]&&db.props[0].id)||'');
+    var rec={propId:pid2,roomId:pre.roomId||'',title:pre.title,kind:pre.kind||'기타',urgent:!!pre.urgent,status:'req',reportedOn:today(),schedOn:'',doneOn:'',vendor:'',vendorTel:'',cost:'',payer:'none',memo:pre.memo||''};
+    var dupR=RP().filter(function(r){ return r.title===rec.title && r.roomId===rec.roomId && r.propId===rec.propId && r.status==='req' && r.reportedOn===rec.reportedOn; })[0];
+    if(!dupR){ rec.id=uid(); RP().push(rec); save(); render(); }
+    return qSend(id,{ok:true,what:'register_repair',data:{location:pre.roomId? roomName(pre.roomId) : '건물 공용',title:pre.title,kind:rec.kind,urgent:!!pre.urgent,duplicate:!!dupR}});
+  }
   repairForm(null,pre);
 }
 var SHOW_TABS=['home','rooms','tenants'];
@@ -1358,9 +1374,9 @@ window.__assistant=function(c){
     try{ if(localStorage.getItem(ASSIST_LAST)===id) return; localStorage.setItem(ASSIST_LAST,id); }catch(e){}
     if(c.op==='query') return aQuery(id,c); /* 조회는 화면·폼을 건드리지 않는다 */
     while(modals.length) closeSheet();
-    if(c.op==='record_payment') aPayment(c);
+    if(c.op==='record_payment') aPayment(c,id);
     else if(c.op==='register_tenant') aTenant(c);
-    else if(c.op==='register_repair') aRepair(c);
+    else if(c.op==='register_repair') aRepair(c,id);
     else if(c.op==='show') aShow(c);
     else infoBox('비서 요청을 처리할 수 없어요','지원하지 않는 작업이에요: '+aStr(String(c.op),30));
   }catch(e){ infoBox('비서 요청 처리 중 오류',String(e&&e.message||e)); }

@@ -47,7 +47,7 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 
 ## AI 비서 연동 (rentmanager://assistant)
 내 AI 비서 앱(`com.hwetj.assistant`)이 `rentmanager://assistant?cmd=<URL인코딩된 JSON>` 으로 요청을 보내면, 이 앱이 **값이 채워진 기존 폼**을 연다.
-- **자동 저장 없음**: 사용자가 폼의 저장 버튼을 눌러야 반영된다. 폼/화면을 여는 요청은 데이터를 돌려주지 않고, 읽기는 `op:'query'` 로만 가능하다 (아래).
+- **기본은 자동 저장 없음**: 사용자가 폼의 저장 버튼을 눌러야 반영된다. 단 `op:'record_payment'`·`op:'register_repair'` 에 `auto:true` 를 주면(v1.11.0~) 폼 없이 바로 저장하고, 결과(`{ok,what,data}`, 연락처·메모 없음)를 `Android.replyAssistant` 로 돌려준다. 같은 입금(계약·월분·날짜·금액)·같은 날 같은 수리 제목은 중복 저장하지 않고 `duplicate:true` 로 알린다. 세입자·입주 계약 등록은 여전히 폼. 폼/화면을 여는 요청은 데이터를 돌려주지 않고, 읽기는 `op:'query'` 로만 가능하다 (아래).
 - 흐름: 인텐트 → `MainActivity.handleIntent`(smali)가 `pendingCmd` 에 보관 → `window.__assistantPoll()` 호출 → JS 브릿지 `Android.takeCommand()` 로 1회 소비 → `window.__assistant(cmd)`. 콜드 스타트는 JS 초기화 끝에서 poll.
 - 요청 JSON: `{v:1, id, ts(ms), op, ...}`. `id` 가 직전 요청과 같거나 `ts` 가 10분 넘게 지나면 무시 (재시작 시 재실행 방지).
 - `op:'record_payment'`: `room`(필수, "101"/"101호"), `building`(같은 이름 호실이 여러 건물일 때), `amount`(원, 정수), `paidOn`(YYYY-MM-DD, 생략 시 오늘), `period`(YYYY-MM 청구월, 생략 시 가장 오래된 미납월), `memo`. → `openPay` 폼.
