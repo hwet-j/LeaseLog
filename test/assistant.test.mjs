@@ -827,3 +827,62 @@ test('수리: 백업→복원 후에도 수리 기록이 유지되고, 예전 �
 });
 
 function addDaysStr(n) { return ymd(addDays(n)); }
+
+const replyList = (page) => page.evaluate(() => (window.__replies || []).map((r) => ({ id: r.id, ...JSON.parse(r.json) })));
+
+test('자동 저장 납부: 폼 없이 바로 저장하고 결과를 비서로 돌려준다 (같은 입금 재요청은 중복 저장 안 함)', async () => {
+  const { page, errors, ctx } = await openApp();
+  const c = cmd({ op: 'record_payment', auto: true, room: '101호', paidOn: TODAY, amount: 450000, memo: '계좌이체' });
+  await send(page, c);
+  assert.equal(await sheets(page), 0, '폼이 열리면 안 됨');
+  const d = await db(page);
+  assert.equal(d.payments.length, 1);
+  assert.deepEqual({ ym: d.payments[0].ym, amt: d.payments[0].amount, on: d.payments[0].paidOn }, { ym: START.slice(0, 7), amt: 450000, on: TODAY });
+  const r = (await replyList(page))[0];
+  assert.equal(r.id, c.id);
+  assert.equal(r.ok, true);
+  assert.equal(r.data.amount, 450000);
+  assert.equal(r.data.duplicate, false);
+  assert.ok(!/010-|resident|phone/i.test(JSON.stringify(r)), '개인정보 없음');
+  // 다른 요청 id 로 같은 입금을 다시 보내도 중복 저장하지 않는다
+  await send(page, cmd({ op: 'record_payment', auto: true, room: '101호', paidOn: TODAY, amount: 450000, period: START.slice(0, 7) }));
+  assert.equal((await db(page)).payments.length, 1);
+  assert.equal((await replyList(page))[1].data.duplicate, true);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('자동 저장 납부: 잘못된 요청은 저장하지 않고 오류를 돌려준다', async () => {
+  const { page, ctx } = await openApp();
+  await send(page, cmd({ op: 'record_payment', auto: true, room: '999', amount: 1000 }));
+  assert.equal((await db(page)).payments.length, 0);
+  const r = (await replyList(page))[0];
+  assert.equal(r.ok, false);
+  assert.match(r.error, /999/);
+  await ctx.close();
+});
+
+test('자동 저장 수리: 폼 없이 등록되고 같은 날 같은 제목은 중복 등록하지 않는다', async () => {
+  const { page, errors, ctx } = await openApp();
+  await send(page, cmd({ op: 'register_repair', auto: true, title: '보일러 고장', room: '201', kind: '보일러', urgent: true }));
+  assert.equal(await sheets(page), 0);
+  let d = await db(page);
+  assert.equal(d.repairs.length, 1);
+  assert.deepEqual({ t: d.repairs[0].title, room: d.repairs[0].roomId, st: d.repairs[0].status, u: d.repairs[0].urgent }, { t: '보일러 고장', room: 'r201', st: 'req', u: true });
+  assert.equal((await replyList(page))[0].ok, true);
+  await send(page, cmd({ op: 'register_repair', auto: true, title: '보일러 고장', room: '201' }));
+  d = await db(page);
+  assert.equal(d.repairs.length, 1);
+  assert.equal((await replyList(page))[1].data.duplicate, true);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('auto 없이 보내면 기존처럼 폼이 열리고 저장 전에는 기록되지 않는다', async () => {
+  const { page, ctx } = await openApp();
+  await send(page, cmd({ op: 'register_repair', title: '창문 파손', room: '101' }));
+  assert.equal(await sheets(page), 1);
+  assert.equal(((await db(page)).repairs || []).length, 0);
+  assert.equal((await replyList(page)).length, 0);
+  await ctx.close();
+});
