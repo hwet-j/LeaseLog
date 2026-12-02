@@ -887,15 +887,49 @@ test('auto 없이 보내면 기존처럼 폼이 열리고 저장 전에는 기�
   await ctx.close();
 });
 
-test('더보기: 앱 업데이트 카드의 버튼이 GitHub 릴리스 페이지를 연다 (인터넷 권한 없이 브라우저로)', async () => {
+const relJson = (ver) => ({ tag_name: 'latest', assets: [{ name: `rent-manager-v${ver}.apk`, browser_download_url: `https://github.com/hwet-j/leaselog/releases/download/latest/rent-manager-v${ver}.apk` }] });
+
+async function openMore(release) {
   const { page, errors, ctx } = await openApp();
+  await page.route('https://api.github.com/**', (route) => release === 'fail' ? route.fulfill({ status: 500, body: '{}' }) : route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(relJson(release)) }));
   await page.evaluate(() => { window.__opened = []; window.Android.openUri = (u) => window.__opened.push(u); });
   await page.click('[data-act=tab][data-t=more]');
-  const txt = await page.evaluate(() => document.body.innerText);
-  assert.match(txt, /앱 업데이트/);
+  return { page, errors, ctx };
+}
+
+test('버전 비교와 릴리스 파싱 (순수 함수)', async () => {
+  const { page, ctx } = await openApp();
+  const r = await page.evaluate(() => ({ a: window.__rent.cmpVer('1.13.0', '1.12.9'), b: window.__rent.cmpVer('1.12.0', '1.12.0'), c: window.__rent.cmpVer('1.9.0', '1.10.0'),
+    ok: window.__rent.parseLatest({ assets: [{ name: 'rent-manager-v1.14.0.apk', browser_download_url: 'https://github.com/x/y.apk' }] }),
+    bad: window.__rent.parseLatest({ assets: [{ name: 'rent-manager-v1.14.0.apk', browser_download_url: 'http://evil/y.apk' }, { name: 'other.apk', browser_download_url: 'https://github.com/o.apk' }] }) }));
+  assert.equal(r.a, 1); assert.equal(r.b, 0); assert.equal(r.c, -1);
+  assert.deepEqual(r.ok, { ver: '1.14.0', url: 'https://github.com/x/y.apk' });
+  assert.equal(r.bad, null);
+  await ctx.close();
+});
+
+test('더보기: 새 버전 확인 → 새 버전이면 안내하고 받기 버튼이 그 APK 주소를 연다', async () => {
+  const { page, errors, ctx } = await openMore('9.0.0');
+  assert.match(await page.evaluate(() => document.body.innerText), /아직 확인하지 않았어요/);
+  await page.click('[data-act=checkUpdate]');
+  await page.waitForFunction(() => /새 버전이 있어요 · v9\.0\.0/.test(document.body.innerText));
   await page.click('[data-act=updateApp]');
-  const opened = await page.evaluate(() => window.__opened);
-  assert.deepEqual(opened, ['https://github.com/hwet-j/leaselog/releases/tag/latest']);
+  assert.deepEqual(await page.evaluate(() => window.__opened), ['https://github.com/hwet-j/leaselog/releases/download/latest/rent-manager-v9.0.0.apk']);
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+test('더보기: 같은 버전이면 최신, 실패하면 안내, 확인 전 받기는 릴리스 페이지', async () => {
+  let t = await openMore('1.13.0');
+  await t.page.click('[data-act=checkUpdate]');
+  await t.page.waitForFunction(() => /최신 버전이에요/.test(document.body.innerText));
+  await t.ctx.close();
+  t = await openMore('fail');
+  await t.page.click('[data-act=checkUpdate]');
+  await t.page.waitForFunction(() => /확인하지 못했어요/.test(document.body.innerText));
+  await t.ctx.close();
+  t = await openMore('9.0.0');
+  await t.page.click('[data-act=updateApp]');
+  assert.deepEqual(await t.page.evaluate(() => window.__opened), ['https://github.com/hwet-j/leaselog/releases/tag/latest']);
+  await t.ctx.close();
 });

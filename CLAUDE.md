@@ -68,6 +68,11 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 - 한계: 스냅샷은 마지막으로 앱이 실행·저장된 시점의 값이다. 앱을 오래 안 열면 날짜 기준 값(이번 달, 연체 일수)이 낡을 수 있으므로 `ts` 로 신선도를 판단한다.
 - 테스트: `node --test test/assistant.test.mjs`(스냅샷 개인정보·query 와 동일성·크기·디바운스·브릿지 없음) · `test/emulator.sh` 5단계(shell 호출자는 `forbidden`).
 
+## 앱 업데이트 확인 (v1.13.0~)
+- 더보기 → 📲 앱 업데이트: `새 버전 확인` 이 `https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest` (공개 릴리스 정보) 한 곳만 읽어 자산 이름 `rent-manager-v<버전>.apk` 의 버전을 `APP_VERSION` 과 비교(`cmpVer`/`parseLatest`). 새 버전이면 `⬇️ 최신 APK 받기` 가 그 APK 주소(`https://github.com/` 만 허용)를 브라우저로 연다. 확인 전이면 릴리스 페이지를 연다.
+- **v1.13.0 부터 `android.permission.INTERNET` 이 매니페스트에 있다** (버전 확인용). 이 앱의 데이터는 어디로도 보내지 않으며, 요청에는 사용자 데이터가 들어가지 않는다. 다른 용도로 네트워크를 쓰지 말 것.
+- 테스트: `test/assistant.test.mjs` (Playwright 로 GitHub API 응답을 가로채 확인).
+
 ## 알려진 한계 / 다음에 해볼 것
 - 실기기 설치 테스트는 아직 안 함 (환경에 에뮬레이터 없음). 스모크 테스트 필요: 설치, 데이터 유지, 뒤로가기, 전화/문자 연결, 공유.
 - 데이터가 앱 내부 저장소에만 있음 → 앱 삭제 시 소멸 (백업 기능으로 보완).
