@@ -10,8 +10,8 @@ sdkInfo:
 packageInfo:
   renameManifestPackage: null
 versionInfo:
-  versionCode: '15'
-  versionName: 1.12.0
+  versionCode: '16'
+  versionName: 1.13.0
 resourcesAre: DEFAULT
 doNotCompress:
 - resources.arsc

@@ -117,8 +117,13 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.12.0';
+var APP_VERSION = '1.13.0';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
+var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
+var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
+/* 인터넷은 이 한 주소(공개 릴리스 정보)를 읽는 데만 쓴다. 이 앱의 데이터는 어디로도 보내지 않는다. */
+function cmpVer(a,b){ var x=String(a).split('.').map(Number), y=String(b).split('.').map(Number); for(var i=0;i<3;i++){ var d=(x[i]||0)-(y[i]||0); if(d) return d>0?1:-1; } return 0; }
+function parseLatest(j){ if(!j||!Array.isArray(j.assets)) return null; for(var i=0;i<j.assets.length;i++){ var a=j.assets[i]||{}; var m=/^rent-manager-v(\d+\.\d+\.\d+)\.apk$/.exec(a.name||''); if(m&&typeof a.browser_download_url==='string'&&a.browser_download_url.indexOf('https://github.com/')===0) return {ver:m[1],url:a.browser_download_url}; } return null; }
 var KEY = 'rentapp.v1';
 
 /* ───────── 데이터 ───────── */
@@ -526,7 +531,10 @@ function viewMore(){
    '<div class="row tap" data-act="export"><div class="grow"><b>내보내기</b><div class="sub">납부·계약·공과금을 엑셀용으로 복사/공유</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="stats"><div class="grow"><b>월별 수입</b><div class="sub">월별로 받은 월세 합계</div></div><span class="sub">›</span></div>'+
    '<div class="row tap" data-act="backup"><div class="grow"><b>백업 · 복원</b><div class="sub">데이터 내보내기 / 불러오기</div></div><span class="sub">›</span></div></div>'+
-   '<div class="card"><div class="h">📲 앱 업데이트</div><div class="sub">설치된 버전 v' + APP_VERSION + '. 받은 APK 를 열어 설치하면 데이터는 그대로 유지돼요. 이 앱은 개인정보 보호를 위해 인터넷 권한이 없어서, 최신 버전은 브라우저로 GitHub 릴리스 페이지를 열어 확인하고 받아요. (처음엔 설정에서 브라우저의 출처를 알 수 없는 앱 설치를 허용해야 해요)</div><div class="btns"><button class="btn" data-act="updateApp">⬇️ 최신 APK 받기</button></div></div>'+
+   '<div class="card"><div class="h">📲 앱 업데이트</div><div class="sub">설치된 버전 v' + APP_VERSION + '</div>'+
+   '<div style="margin-top:6px"><b>'+(updState==='checking'?'확인하는 중이에요…':updState==='fail'?'확인하지 못했어요. 네트워크를 확인해 주세요.':updState?(cmpVer(updState.ver,APP_VERSION)>0?'새 버전이 있어요 · v'+updState.ver:'최신 버전이에요 · v'+updState.ver):'아직 확인하지 않았어요.')+'</b></div>'+
+   '<div class="sub" style="margin-top:6px">받은 APK 를 열어 설치하면 데이터는 그대로 유지돼요. 인터넷은 공개된 릴리스 정보를 읽는 데만 쓰고, 이 앱의 데이터는 밖으로 보내지 않아요. (처음엔 설정에서 브라우저의 출처를 알 수 없는 앱 설치를 허용해야 해요)</div>'+
+   '<div class="btns"><button class="btn ghost" data-act="checkUpdate">새 버전 확인</button><button class="btn" data-act="updateApp">⬇️ 최신 APK 받기</button></div></div>'+
    '<div class="sub" style="text-align:center;margin-top:18px">월세 관리 v' + APP_VERSION + ' · 모든 데이터는 이 휴대폰에만 저장돼요</div>';
 }
 function viewProps(){
@@ -1115,7 +1123,8 @@ var acts={
     if(!data||!Array.isArray(data.rooms)||!Array.isArray(data.contracts)||!Array.isArray(data.payments)||!Array.isArray(data.tenants)){ toast('백업 형식이 올바르지 않아요'); return; }
     confirmBox('현재 데이터를 백업 내용으로 바꿀까요?','복원',function(){ var oldV=!(data.meta&&data.meta.schema===SCHEMA); db=Object.assign(blank(),data); if(!db.meta) db.meta={}; if(oldV){ db.meta.schema=0; migrate(db); } save(); nav.stack=[]; nav.tab='home'; render(true); toast('복원했어요'); },'지금 저장된 데이터는 사라져요.');
   },
-  updateApp:function(){ openUri(UPDATE_URL); },
+  checkUpdate:function(){ updState='checking'; render(); try{ fetch(UPDATE_API,{headers:{Accept:'application/vnd.github+json'}}).then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(j){ updState=parseLatest(j)||'fail'; render(); }).catch(function(){ updState='fail'; render(); }); }catch(e){ updState='fail'; render(); } },
+  updateApp:function(){ openUri(updState&&updState.url?updState.url:UPDATE_URL); },
   doWipe:function(){ confirmBox('모든 데이터를 삭제할까요?','전체 삭제',function(){ confirmBox('정말 삭제할까요? 되돌릴 수 없어요.','네, 삭제합니다',function(){ db.files.forEach(function(f){ fdel(f.id); }); db=blank(); save(); nav.stack=[]; nav.tab='home'; render(true); toast('삭제했어요'); }); },'백업하지 않았다면 복구할 수 없어요.'); }
 };
 document.addEventListener('click',function(e){
@@ -1402,7 +1411,7 @@ window.__back=function(){
   if(now-lastBack<2000){ if(A&&A.exit) A.exit(); return; }
   lastBack=now; toast('한 번 더 누르면 종료돼요');
 };
-window.__rent={get db(){return db;},set db(v){db=v;save();render(true);},render:render,acts:acts};
+window.__rent={get db(){return db;},set db(v){db=v;save();render(true);},render:render,acts:acts,cmpVer:cmpVer,parseLatest:parseLatest};
 render(true);
 window.__assistantPoll();
 snapSoon();
