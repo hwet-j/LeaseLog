@@ -886,3 +886,16 @@ test('auto 없이 보내면 기존처럼 폼이 열리고 저장 전에는 기�
   assert.equal((await replyList(page)).length, 0);
   await ctx.close();
 });
+
+test('더보기: 앱 업데이트 카드의 버튼이 GitHub 릴리스 페이지를 연다 (인터넷 권한 없이 브라우저로)', async () => {
+  const { page, errors, ctx } = await openApp();
+  await page.evaluate(() => { window.__opened = []; window.Android.openUri = (u) => window.__opened.push(u); });
+  await page.click('[data-act=tab][data-t=more]');
+  const txt = await page.evaluate(() => document.body.innerText);
+  assert.match(txt, /앱 업데이트/);
+  await page.click('[data-act=updateApp]');
+  const opened = await page.evaluate(() => window.__opened);
+  assert.deepEqual(opened, ['https://github.com/hwet-j/leaselog/releases/tag/latest']);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
