@@ -146,8 +146,7 @@ test('요청 검증: 재전송(같은 id)·만료·형식 오류·알 수 없는
   assert.equal(await sheets(page), 0, '같은 id 는 다시 열리지 않아야 함');
 
   await send(page, cmd({ op: 'record_payment', room: '101', amount: 1000, ts: Date.now() - 11 * 60_000 }));
-  assert.match(await title(page), /만료/);
-  await page.click('[data-f=ok]');
+  assert.equal(await sheets(page), 0, '만료된 요청은 안내창 없이 조용히 무시');
   await send(page, { v: 2, id: 'x', ts: Date.now(), op: 'record_payment' });
   assert.match(await page.locator('.sheet').innerText(), /지원하지 않는 요청 형식/);
   await page.click('[data-f=ok]');
@@ -510,6 +509,7 @@ test('조회: 잘못된 조회·값은 ok:false 로 답하고, 같은 id 재전�
   assert.equal(await replies(page), n, '재전송은 답하지 않음');
   await send(page, { ...cmd({ op: 'query', what: 'rooms' }), ts: Date.now() - 11 * 60 * 1000 });
   assert.equal(await replies(page), n, '만료된 요청은 답하지 않음');
+  assert.equal(await sheets(page), 0, '만료된 요청은 안내창도 띄우지 않음');
   await ctx.close();
 });
 

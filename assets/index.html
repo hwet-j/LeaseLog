@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.14.0';
+var APP_VERSION = '1.14.1';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -1388,8 +1388,10 @@ window.__assistant=function(c){
     if(!c||typeof c!=='object'||c.v!==1) return infoBox('비서 요청을 처리할 수 없어요','지원하지 않는 요청 형식이에요.');
     var id=aStr(c.id,64), ts=Number(c.ts);
     if(!id||!(ts>0)) return infoBox('비서 요청을 처리할 수 없어요','요청 식별 정보가 없어요.');
-    if(Math.abs(Date.now()-ts)>ASSIST_TTL) return infoBox('만료된 요청이에요','요청한 지 10분이 지났어요. 비서에게 다시 요청해 주세요.');
-    try{ if(localStorage.getItem(ASSIST_LAST)===id) return; localStorage.setItem(ASSIST_LAST,id); }catch(e){}
+    /* 같은 요청·오래된 요청은 조용히 무시한다. 최근 작업에서 앱을 다시 열면 안드로이드가 처음 받았던 인텐트를 다시 전달하는데, 그때마다 '만료' 안내가 뜨면 안 된다 */
+    try{ if(localStorage.getItem(ASSIST_LAST)===id) return; }catch(e){}
+    if(Math.abs(Date.now()-ts)>ASSIST_TTL) return;
+    try{ localStorage.setItem(ASSIST_LAST,id); }catch(e){}
     if(c.op==='query') return aQuery(id,c); /* 조회는 화면·폼을 건드리지 않는다 */
     while(modals.length) closeSheet();
     if(c.op==='record_payment') aPayment(c,id);
