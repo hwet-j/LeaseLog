@@ -150,6 +150,20 @@ adb shell pidof $PKG >/dev/null || { echo "FAIL: app died on malformed intent"; 
 adb logcat -d > $OUT/logcat-assistant.txt
 if grep -E "FATAL EXCEPTION|VerifyError" $OUT/logcat-assistant.txt; then echo "FAIL: crash during assistant intents"; fail=1; fi
 
+# 백그라운드 입력(rentmanager://assistant-bg): 투명 화면(AssistantActivity)이 떠서 처리하고 스스로 닫혀야 한다
+mkbg(){ python3 - "$1" <<'PY'
+import sys,json,time,urllib.parse
+c={"v":1,"id":sys.argv[1],"ts":int(time.time()*1000),"op":"record_payment","auto":True,"bg":True,"room":"777","amount":450000}
+print('rentmanager://assistant-bg?cmd='+urllib.parse.quote(json.dumps(c,separators=(',',':')),safe=''))
+PY
+}
+adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkbg bg-1)" -p $PKG
+sleep 3
+if adb shell dumpsys activity activities | grep -q "AssistantActivity"; then echo "OK: AssistantActivity started"; else echo "WARN: AssistantActivity not found in 3s (may have already finished)"; fi
+sleep 9
+if adb shell dumpsys activity activities | grep -q "AssistantActivity"; then echo "FAIL: AssistantActivity did not close itself"; fail=1; else echo "PASS: AssistantActivity closed itself"; fi
+adb logcat -d | grep -E "FATAL EXCEPTION|VerifyError" && { echo "FAIL: crash in assistant-bg"; fail=1; }
+
 note "4) AI 비서 조회 (op:query) — 비서 앱이 없어도 앱이 죽지 않고, 조회를 처리해 답을 보내려 시도한다"
 mkq(){ python3 - "$1" "$2" <<'PY'
 import sys,json,time,urllib.parse

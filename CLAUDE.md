@@ -68,6 +68,12 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 - 한계: 스냅샷은 마지막으로 앱이 실행·저장된 시점의 값이다. 앱을 오래 안 열면 날짜 기준 값(이번 달, 연체 일수)이 낡을 수 있으므로 `ts` 로 신선도를 판단한다.
 - 테스트: `node --test test/assistant.test.mjs`(스냅샷 개인정보·query 와 동일성·크기·디바운스·브릿지 없음) · `test/emulator.sh` 5단계(shell 호출자는 `forbidden`).
 
+## 백그라운드 입력 (v1.14.0~)
+- 비서가 `record_payment`·`register_repair` 를 `auto:true, bg:true` 로 보낼 때는 `rentmanager://assistant-bg?cmd=…` 로 연다. 이 주소는 **`AssistantActivity`**(MainActivity 를 상속한 투명 화면, `Theme.Translucent.NoTitleBar`, alpha 0, 터치 안 받음, 최근 작업에 안 뜸, 별도 task)가 받아 같은 WebView 코드로 저장하고, `qSend` 로 비서에 회신한 뒤 0.3초 뒤 스스로 `exit()` 한다(응답이 없어도 6초 뒤 닫음). 사용자는 비서 화면을 그대로 본다.
+- 같은 `localStorage` 를 쓰는 메인 화면이 떠 있을 수 있으므로, 메인은 다시 보일 때(`visibilitychange`/`focus`) `syncFromStorage()` 로 저장소 원문이 달라졌으면 다시 읽는다(`lastRaw` 와 비교).
+- 구버전 LeaseLog(1.14.0 미만)에는 `assistant-bg` 주소가 없어서 비서가 기존 `rentmanager://assistant`(앱이 잠깐 열림)로 되돌아간다.
+- `test/emulator.sh` 3단계에서 투명 화면이 떠서 스스로 닫히는지 확인. **실기기에서의 체감(깜빡임 여부)은 아직 확인 못 함.**
+
 ## 앱 업데이트 확인 (v1.13.0~)
 - 더보기 → 📲 앱 업데이트: `새 버전 확인` 이 `https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest` (공개 릴리스 정보) 한 곳만 읽어 자산 이름 `rent-manager-v<버전>.apk` 의 버전을 `APP_VERSION` 과 비교(`cmpVer`/`parseLatest`). 새 버전이면 `⬇️ 최신 APK 받기` 가 그 APK 주소(`https://github.com/` 만 허용)를 브라우저로 연다. 확인 전이면 릴리스 페이지를 연다.
 - **v1.13.0 부터 `android.permission.INTERNET` 이 매니페스트에 있다** (버전 확인용). 이 앱의 데이터는 어디로도 보내지 않으며, 요청에는 사용자 데이터가 들어가지 않는다. 다른 용도로 네트워크를 쓰지 말 것.
