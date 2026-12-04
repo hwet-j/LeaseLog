@@ -16,6 +16,13 @@
                 <data android:host="assistant" android:scheme="rentmanager"/>
             </intent-filter>
         </activity>
+        <activity android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|smallestScreenSize|uiMode|density|layoutDirection|fontScale" android:excludeFromRecents="true" android:exported="true" android:launchMode="standard" android:name="com.rentmanager.app.AssistantActivity" android:taskAffinity="" android:theme="@style/BgTheme" android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:host="assistant-bg" android:scheme="rentmanager"/>
+            </intent-filter>
+        </activity>
     <provider android:authorities="com.rentmanager.app.assistant" android:exported="true" android:grantUriPermissions="false" android:name="com.rentmanager.app.AssistantProvider"/>
     </application>
 </manifest>

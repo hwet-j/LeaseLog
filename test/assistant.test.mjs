@@ -30,7 +30,7 @@ async function openApp({ twoBuildings = false, snap = true } = {}) {
       ...(snap ? { saveSnapshot(json) { (window.__snaps = window.__snaps || []).push(json); } } : {}),
       takeCommand() { const c = window.__cmd; window.__cmd = null; return c || ''; },
       replyAssistant(id, json) { (window.__replies = window.__replies || []).push({ id, json }); },
-      openUri() {}, share() {}, copy() {}, exit() {},
+      openUri() {}, share() {}, copy() {}, exit() { window.__exited = (window.__exited || 0) + 1; },
     };
   }, snap);
   await page.goto(URL);
@@ -932,4 +932,30 @@ test('더보기: 같은 버전이면 최신, 실패하면 안내, 확인 전 받
   await t.page.click('[data-act=updateApp]');
   assert.deepEqual(await t.page.evaluate(() => window.__opened), ['https://github.com/hwet-j/leaselog/releases/tag/latest']);
   await t.ctx.close();
+});
+
+test('백그라운드 입력(bg+auto): 저장·회신 뒤 스스로 닫고, 일반 auto 는 닫지 않는다', async () => {
+  const { page, errors, ctx } = await openApp();
+  await send(page, cmd({ op: 'record_payment', auto: true, room: '101호', paidOn: TODAY, amount: 450000 }));
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => window.__exited || 0), 0, 'bg 가 아니면 닫지 않음');
+  await send(page, cmd({ op: 'record_payment', auto: true, bg: true, room: '101호', paidOn: TODAY, amount: 300000 }));
+  await page.waitForTimeout(600);
+  assert.equal(await page.evaluate(() => window.__exited || 0), 1, 'bg 면 회신 직후 닫음');
+  assert.equal((await db(page)).payments.length, 2);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('다른 화면이 같은 저장소에 쓰면(비서 백그라운드 입력) 다시 보일 때 새 데이터를 읽는다', async () => {
+  const { page, errors, ctx } = await openApp();
+  await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('rentapp.v1'));
+    d.payments.push({ id: 'ext1', contractId: d.contracts[0].id, ym: d.contracts[0].start.slice(0, 7), paidOn: d.contracts[0].start, amount: 111, memo: '' });
+    localStorage.setItem('rentapp.v1', JSON.stringify(d));
+    window.dispatchEvent(new Event('focus'));
+  });
+  assert.ok((await db(page)).payments.some((p) => p.id === 'ext1'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });

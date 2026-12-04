@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.13.0';
+var APP_VERSION = '1.14.0';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -136,7 +136,10 @@ function load(){
   return blank();
 }
 var db = load();
-function save(){ try{ localStorage.setItem(KEY, JSON.stringify(db)); snapSoon(); }catch(e){ toast('저장에 실패했어요'); } }
+/* 마지막으로 이 화면이 저장·읽은 원문. 비서의 백그라운드 입력(별도 투명 화면)이 같은 저장소에 쓰면 다음에 보일 때 다시 읽는다 */
+var lastRaw=(function(){ try{ return localStorage.getItem(KEY); }catch(e){ return null; } })();
+function save(){ try{ var s=JSON.stringify(db); localStorage.setItem(KEY, s); lastRaw=s; snapSoon(); }catch(e){ toast('저장에 실패했어요'); } }
+function syncFromStorage(){ try{ var s=localStorage.getItem(KEY); if(s&&s!==lastRaw){ lastRaw=s; db=load(); render(); } }catch(e){} }
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function byId(arr,id){ for(var i=0;i<arr.length;i++) if(arr[i].id===id) return arr[i]; return null; }
 
@@ -1317,6 +1320,7 @@ function qSend(id,obj){
   var json=JSON.stringify(obj);
   if(json.length>Q_MAX_BYTES) json=JSON.stringify({ok:false,error:'결과가 너무 커요. 범위를 좁혀 다시 요청해 주세요.'});
   if(A&&A.replyAssistant){ try{ A.replyAssistant(id,json); }catch(e){} }
+  if(window.__bg){ if(A&&A.exit) setTimeout(function(){ A.exit(); },300); return; } /* 백그라운드 입력: 저장·회신 뒤 투명 화면을 닫는다 */
   toast('비서에 전달했어요',8000);
 }
 function aQuery(id,c){
@@ -1374,10 +1378,12 @@ function snapSoon(){
   snapTimer=setTimeout(snapNow,1000);
 }
 window.__assistantSnapshot=buildSnapshot;
-document.addEventListener('visibilitychange',function(){ if(!document.hidden) snapSoon(); });
-window.addEventListener('focus',snapSoon);
+document.addEventListener('visibilitychange',function(){ if(!document.hidden){ syncFromStorage(); snapSoon(); } });
+window.addEventListener('focus',function(){ syncFromStorage(); snapSoon(); });
 
 window.__assistant=function(c){
+  /* bg+auto 요청은 투명 화면(AssistantActivity)에서 처리된다: 끝나면 스스로 닫고, 어떤 이유로든 응답이 없으면 6초 뒤 닫는다 */
+  try{ if(c&&c.bg===true&&c.auto===true){ window.__bg=true; if(A&&A.exit) setTimeout(function(){ A.exit(); },6000); } }catch(e){}
   try{
     if(!c||typeof c!=='object'||c.v!==1) return infoBox('비서 요청을 처리할 수 없어요','지원하지 않는 요청 형식이에요.');
     var id=aStr(c.id,64), ts=Number(c.ts);
