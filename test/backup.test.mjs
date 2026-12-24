@@ -43,3 +43,24 @@ test('사진 포함 파일 백업과 복원', async () => {
   assert.deepEqual(errors, []);
   await browser.close();
 });
+
+test('미납 여러 달은 카드 하나, 문자에는 합계가 들어간다', async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  await page.addInitScript(() => { window.Android = { openUri(u) { window.__uri = u; }, takeCommand: () => '', saveSnapshot() {} }; });
+  await page.goto(URL);
+  await page.evaluate(() => {
+    const R = window.__rent, db = R.db, d = new Date();
+    const day = (m) => new Date(d.getFullYear(), d.getMonth() + m, 5).toISOString().slice(0, 10);
+    db.props.push({ id: 'p', name: '빌라', account: '' });
+    db.rooms.push({ id: 'r', propId: 'p', name: '101', notes: [] });
+    db.tenants.push({ id: 't', name: '김', phone: '010-0000-0000', notes: [] });
+    db.contracts.push({ id: 'c', roomId: 'r', tenantId: 't', status: 'active', rent: 100000, fee: 0, deposit: 0, start: day(-3), end: day(12), payDay: 5, changes: [] });
+    R.db = db;
+  });
+  assert.equal(await page.locator('[data-act="smsLate"]').count(), 1);
+  await page.click('[data-act="smsLate"]');
+  const body = decodeURIComponent(await page.evaluate(() => window.__uri));
+  assert.match(body, /100,000원 외 \d개월분\(합계 [\d,]+원\)/);
+  await browser.close();
+});
