@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.15.0';
+var APP_VERSION = '1.16.0';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -320,9 +320,14 @@ function viewHome(){
   if(ar.length){
     var tot=ar.reduce(function(s,x){return s+x.s.remain;},0);
     h+='<h2>미납 <span class="chip c-late">'+ar.length+'건</span><span class="sub" style="margin-left:auto;font-weight:600">합계 '+won(tot)+'</span></h2>';
-    ar.forEach(function(x){
-      var c=x.c, ten=byId(db.tenants,c.tenantId)||{};
-      h+='<div class="card"><div class="row tap" style="padding:0;border:0" data-act="room" data-id="'+c.roomId+'"><div class="grow"><b>'+esc(roomLabel(c))+'</b> · '+esc(ten.name||'')+'<div class="sub">'+periodLabel(c,x.ym)+' 월세 · 납부일 '+kd(x.s.dd)+'</div></div><div class="r"><b style="color:var(--red)">'+won(x.s.remain)+'</b><div><span class="chip c-late">'+x.s.days+'일 연체</span></div></div></div>'+
+    /* 같은 계약의 여러 달은 카드 하나로 묶는다. 버튼은 가장 오래된 달 기준 */
+    var groups=[], byC={};
+    ar.forEach(function(x){ var g=byC[x.c.id]; if(!g){ g=byC[x.c.id]={c:x.c,list:[]}; groups.push(g); } g.list.push(x); });
+    groups.forEach(function(g){
+      var c=g.c, ten=byId(db.tenants,c.tenantId)||{};
+      var x=g.list.reduce(function(a,b){ return b.ym<a.ym?b:a; });
+      var sum=g.list.reduce(function(n,y){ return n+y.s.remain; },0), many=g.list.length>1;
+      h+='<div class="card"><div class="row tap" style="padding:0;border:0" data-act="room" data-id="'+c.roomId+'"><div class="grow"><b>'+esc(roomLabel(c))+'</b> · '+esc(ten.name||'')+'<div class="sub">'+(many? g.list.length+'개월 밀림 · 가장 오래된 ':'')+periodLabel(c,x.ym)+' 월세 · 납부일 '+kd(x.s.dd)+'</div></div><div class="r"><b style="color:var(--red)">'+won(sum)+'</b><div><span class="chip c-late">'+x.s.days+'일 연체</span></div></div></div>'+
         '<div class="acts"><button class="btn sm" data-act="pay" data-c="'+c.id+'" data-ym="'+x.ym+'">납부 등록</button>'+
         (ten.phone?'<button class="btn sm line" data-act="smsLate" data-c="'+c.id+'" data-ym="'+x.ym+'">문자</button><button class="btn sm line" data-act="call" data-n="'+esc(ten.phone)+'">전화</button>':'')+'</div></div>';
     });
