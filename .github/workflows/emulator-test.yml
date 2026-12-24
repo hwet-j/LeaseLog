@@ -25,7 +25,8 @@ jobs:
           p='assets/index.html'; s=open(p,encoding='utf-8').read()
           inj = """<div id="__tb" style="position:fixed;top:0;left:0;right:0;height:60vh;z-index:99999;background:#ff0;font-size:28px;padding:20px">PICK (tap here)<br><span id="__tr">idle</span></div><script>document.getElementById('__tb').onclick=function(){var i=document.createElement('input');i.type='file';i.accept='image/*';i.style.display='none';document.body.appendChild(i);i.onchange=function(){var f=i.files[0];if(f&&f.name==='test.png'&&f.size>0&&window.Android&&Android.share){Android.share('GOT:'+f.name+':'+f.size);}};i.click();};</script></body>"""
           assert '</body>' in s
-          open(p,'w',encoding='utf-8').write(s.replace('</body>',inj,1))
+          sv = """<div id="__sv" style="position:fixed;bottom:0;left:0;right:0;height:30vh;z-index:99999;background:#0ff;font-size:28px;padding:20px">SAVE FILE</div><script>window.__saved=function(r){document.getElementById('__sv').textContent='SAVED:'+r;console.log('LL-SAVED:'+r);};document.getElementById('__sv').onclick=function(){Android.saveFile('ll-save-test.json','{"hello":"월세"}');};</script></body>"""
+          open(p,'w',encoding='utf-8').write(s.replace('</body>',inj.replace('</body>','')+sv,1))
           PY
           ./build.sh
           mkdir -p "$GITHUB_WORKSPACE/out-test" && cp -r out/signed "$GITHUB_WORKSPACE/out-test/"

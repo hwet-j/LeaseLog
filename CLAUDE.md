@@ -5,7 +5,7 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 
 ## 구조
 - `assets/index.html` : 앱 전체 (UI, 데이터, 로직). 대부분의 수정은 여기서.
-- `smali/com/rentmanager/app/MainActivity.smali` : WebView 생성, 뒤로가기(`window.__back()` 호출), JS 브릿지 `Android.{share,copy,openUri,exit}`
+- `smali/com/rentmanager/app/MainActivity.smali` : WebView 생성, 뒤로가기(`window.__back()` 호출), JS 브릿지 `Android.{share,copy,openUri,exit,saveFile}` (`saveFile` 은 저장 위치 선택 후 `window.__saved('ok'|'cancel'|'fail')`)
 - `AndroidManifest.xml`, `apktool.yml`(minSdk 26 / targetSdk 33 / versionCode·Name), `res/` (아이콘, 테마, 앱 이름)
 - 빌드 방식: Gradle이 아니라 **apktool + uber-apk-signer** (제작 환경에서 Android SDK/Maven이 막혀 있어 이렇게 만듦)
 
@@ -30,7 +30,7 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 - 기간 표기: `periodLabel` → '11월분 (11/12-12/11)'.
 - repairs[]: 수리·하자 `{id,propId,roomId('' = 건물 공용),title,kind,urgent,status req|sched|done|cancel,reportedOn,schedOn,doneOn,vendor,vendorTel,cost,payer none|owner|tenant,memo}`. 더보기 → 수리·하자(목록·필터·상태 변경), 호실 상세 카드, 홈 '처리 중인 수리·하자' 카드. 사진은 files[] 에 `ownerId=수리 id`, kind '하자 사진|수리 전|수리 후' (백업 미포함). 호실별·건물 공용 모두 이 앱 안에서 관리한다(별도 앱 없음).
 - utils[]: 공과금 `{roomId,kind,ym,prev,cur,unit,amount,paidOn,note}` (더보기 → 공과금, 미수 건 문자 안내).
-- files[]: 첨부 사진 메타 `{id,ownerId(계약),kind,date}`. 이미지 본문은 IndexedDB `rentapp-files`(JPEG dataURL, 최대 1600px)에 저장되어 **백업 JSON에는 포함되지 않음**. 파일 선택은 smali `MainActivity$Chrome.onShowFileChooser` → `MainActivity.pickFile/onActivityResult`.
+- files[]: 첨부 사진 메타 `{id,ownerId(계약),kind,date}`. 이미지 본문은 IndexedDB `rentapp-files`(JPEG dataURL, 최대 1600px)에 저장되어 글자 백업(공유·복사)에는 없고 **'파일로 저장' 백업에는 `images` 로 포함**(v1.15.0~). 파일 선택은 smali `MainActivity$Chrome.onShowFileChooser` → `MainActivity.pickFile/onActivityResult`.
 - 내보내기: 탭 구분 텍스트를 복사/공유 (엑셀·구글시트 붙여넣기). 실제 .xlsx 파일 저장은 미구현(네이티브 파일 저장 필요).
 - 갱신 = 기존 계약을 `renewed`로 닫고 새 계약 생성 (월세 변경 시 과거 청구액이 바뀌지 않도록).
 
