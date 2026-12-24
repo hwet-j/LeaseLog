@@ -10,6 +10,8 @@
 
 .field private volatile pendingCmd:Ljava/lang/String;
 
+.field private volatile pendingSave:Ljava/lang/String;
+
 
 # direct methods
 .method public constructor <init>()V
@@ -447,6 +449,15 @@
 
     invoke-super {p0, p1, p2, p3}, Landroid/app/Activity;->onActivityResult(IILandroid/content/Intent;)V
 
+    const/16 v0, 0x3ea
+
+    if-ne p1, v0, :cond_file
+
+    invoke-direct {p0, p2, p3}, Lcom/rentmanager/app/MainActivity;->finishSave(ILandroid/content/Intent;)V
+
+    return-void
+
+    :cond_file
     const/16 v0, 0x3e9
 
     if-ne p1, v0, :cond_0
@@ -466,5 +477,130 @@
     iput-object v0, p0, Lcom/rentmanager/app/MainActivity;->fileCb:Landroid/webkit/ValueCallback;
 
     :cond_0
+    return-void
+.end method
+
+# 저장 위치를 고르는 화면을 연다. 내용은 고른 뒤 finishSave 에서 쓴다.
+.method public saveFile(Ljava/lang/String;Ljava/lang/String;)Z
+    .locals 3
+    .annotation runtime Landroid/webkit/JavascriptInterface;
+    .end annotation
+
+    iput-object p2, p0, Lcom/rentmanager/app/MainActivity;->pendingSave:Ljava/lang/String;
+
+    new-instance v0, Landroid/content/Intent;
+
+    const-string v1, "android.intent.action.CREATE_DOCUMENT"
+
+    invoke-direct {v0, v1}, Landroid/content/Intent;-><init>(Ljava/lang/String;)V
+
+    const-string v1, "android.intent.category.OPENABLE"
+
+    invoke-virtual {v0, v1}, Landroid/content/Intent;->addCategory(Ljava/lang/String;)Landroid/content/Intent;
+
+    const-string v1, "application/json"
+
+    invoke-virtual {v0, v1}, Landroid/content/Intent;->setType(Ljava/lang/String;)Landroid/content/Intent;
+
+    const-string v1, "android.intent.extra.TITLE"
+
+    invoke-virtual {v0, v1, p1}, Landroid/content/Intent;->putExtra(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
+
+    const/16 v1, 0x3ea
+
+    :try_start_0
+    invoke-virtual {p0, v0, v1}, Landroid/app/Activity;->startActivityForResult(Landroid/content/Intent;I)V
+    :try_end_0
+    .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
+
+    const/4 v0, 0x1
+
+    return v0
+
+    :catch_0
+    move-exception v0
+
+    const/4 v0, 0x0
+
+    return v0
+.end method
+
+# 결과를 window.__saved('ok'|'cancel'|'fail') 로 알린다.
+.method private finishSave(ILandroid/content/Intent;)V
+    .locals 5
+
+    iget-object v0, p0, Lcom/rentmanager/app/MainActivity;->pendingSave:Ljava/lang/String;
+
+    const/4 v1, 0x0
+
+    iput-object v1, p0, Lcom/rentmanager/app/MainActivity;->pendingSave:Ljava/lang/String;
+
+    const-string v2, "cancel"
+
+    const/4 v3, -0x1
+
+    if-ne p1, v3, :done
+
+    if-eqz p2, :done
+
+    invoke-virtual {p2}, Landroid/content/Intent;->getData()Landroid/net/Uri;
+
+    move-result-object v1
+
+    if-eqz v1, :done
+
+    const-string v2, "fail"
+
+    if-eqz v0, :done
+
+    :try_start_0
+    invoke-virtual {p0}, Landroid/content/ContextWrapper;->getContentResolver()Landroid/content/ContentResolver;
+
+    move-result-object v3
+
+    const-string v4, "wt"
+
+    invoke-virtual {v3, v1, v4}, Landroid/content/ContentResolver;->openOutputStream(Landroid/net/Uri;Ljava/lang/String;)Ljava/io/OutputStream;
+
+    move-result-object v3
+
+    const-string v4, "UTF-8"
+
+    invoke-virtual {v0, v4}, Ljava/lang/String;->getBytes(Ljava/lang/String;)[B
+
+    move-result-object v0
+
+    invoke-virtual {v3, v0}, Ljava/io/OutputStream;->write([B)V
+
+    invoke-virtual {v3}, Ljava/io/OutputStream;->close()V
+    :try_end_0
+    .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
+
+    const-string v2, "ok"
+
+    goto :done
+
+    :catch_0
+    move-exception v0
+
+    :done
+    const-string v0, "window.__saved&&window.__saved('"
+
+    invoke-virtual {v0, v2}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v0
+
+    const-string v1, "')"
+
+    invoke-virtual {v0, v1}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v0
+
+    iget-object v1, p0, Lcom/rentmanager/app/MainActivity;->webView:Landroid/webkit/WebView;
+
+    const/4 v2, 0x0
+
+    invoke-virtual {v1, v0, v2}, Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+
     return-void
 .end method

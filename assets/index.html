@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.14.1';
+var APP_VERSION = '1.15.0';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -791,11 +791,31 @@ function viewExport(){
       return '<div class="card"><div class="h">'+e[0]+' <span class="chip c-wait">'+n+'건</span></div><div class="sub">'+e[1]+'</div><div class="btns" style="margin-top:8px"><button class="btn" data-act="exCopy" data-k="'+k+'">복사</button><button class="btn ghost" data-act="exShare" data-k="'+k+'">공유</button></div></div>'; }).join('');
 }
 function backupJson(){ return JSON.stringify({app:'rentapp',version:1,exported:new Date().toISOString(),data:db}); }
+function markBackup(){ db.meta.lastBackup=new Date().toISOString(); save(); render(); }
+window.__saved=function(r){ if(r==='ok'){ markBackup(); toast('백업 파일을 저장했어요'); } else if(r==='fail') toast('파일 저장에 실패했어요. 저장 위치를 바꿔 다시 해 주세요',4000); };
+/* 첨부 사진 본문(IndexedDB)까지 담은 백업 글 */
+function fullBackup(){
+  var images={}, missing=0;
+  return Promise.all(db.files.map(function(f){ return fget(f.id).then(function(u){ if(u) images[f.id]=u; else missing++; },function(){ missing++; }); })).then(function(){
+    return {json:JSON.stringify({app:'rentapp',version:1,exported:new Date().toISOString(),data:db,images:images}),missing:missing};
+  });
+}
+function restoreText(txt){
+  var d; try{ d=JSON.parse(txt); }catch(e){ toast('백업 형식이 올바르지 않아요'); return; }
+  var data=d&&d.data? d.data : d;
+  if(!data||!Array.isArray(data.rooms)||!Array.isArray(data.contracts)||!Array.isArray(data.payments)||!Array.isArray(data.tenants)){ toast('백업 형식이 올바르지 않아요'); return; }
+  var images=Object.keys((d&&d.images)||{}).filter(function(k){ var v=d.images[k]; return typeof v==='string' && v.indexOf('data:image/')===0; });
+  confirmBox('현재 데이터를 백업 내용으로 바꿀까요?','복원',function(){
+    Promise.all(images.map(function(k){ return fput(k,d.images[k]); })).then(function(){
+      var oldV=!(data.meta&&data.meta.schema===SCHEMA); db=Object.assign(blank(),data); if(!db.meta) db.meta={}; if(oldV){ db.meta.schema=0; migrate(db); } save(); nav.stack=[]; nav.tab='home'; render(true); toast(images.length?'복원했어요 (사진 '+images.length+'장)':'복원했어요');
+    },function(){ toast('사진을 저장하지 못해 복원을 멈췄어요. 데이터는 그대로예요',4000); });
+  },'지금 저장된 데이터는 사라져요.'+(images.length?' 백업에 사진 '+images.length+'장이 있어요.':''));
+}
 function viewBackup(){
   var lb=db.meta.lastBackup;
   return '<div class="card"><div class="sub">저장된 데이터</div><div class="kv"><span>건물</span><span>'+db.props.length+'</span></div><div class="kv"><span>호실</span><span>'+db.rooms.length+'</span></div><div class="kv"><span>세입자</span><span>'+db.tenants.length+'</span></div><div class="kv"><span>계약</span><span>'+db.contracts.length+'</span></div><div class="kv"><span>납부 기록</span><span>'+db.payments.length+'</span></div><div class="kv"><span>마지막 백업</span><span>'+(lb? kd(lb.slice(0,10)):'없음')+'</span></div></div>'+
-   '<div class="card"><div class="h">백업하기</div><div class="sub">백업 내용을 카카오톡(나에게 보내기), 메일, 드라이브 등으로 보내 보관하세요. (첨부한 사진은 백업에 포함되지 않아요)</div><div class="btns"><button class="btn" data-act="doShare">공유로 내보내기</button><button class="btn ghost" data-act="doCopy">복사</button></div></div>'+
-   '<div class="card"><div class="h">복원하기</div><div class="sub">백업해 둔 내용을 아래에 붙여넣고 복원을 누르세요. 현재 데이터는 모두 바뀌어요.</div><textarea id="rest" rows="4" style="margin-top:8px" placeholder="여기에 붙여넣기"></textarea><div class="btns"><button class="btn" data-act="doRestore">복원</button></div></div>'+
+   '<div class="card"><div class="h">백업하기</div><div class="sub"><b>파일로 저장</b>하면 첨부한 사진까지 담겨요. 드라이브나 다운로드 폴더에 보관하세요. 공유·복사는 글자만 담겨요(사진 제외).</div><div class="btns"><button class="btn" data-act="doSaveFile">파일로 저장 (사진 포함)</button></div><div class="btns"><button class="btn ghost" data-act="doShare">공유로 내보내기</button><button class="btn ghost" data-act="doCopy">복사</button></div></div>'+
+   '<div class="card"><div class="h">복원하기</div><div class="sub">백업 파일을 고르거나, 백업해 둔 글을 붙여넣고 복원을 누르세요. 현재 데이터는 모두 바뀌어요.</div><div class="btns"><button class="btn" data-act="doPickBackup">백업 파일 고르기</button></div><textarea id="rest" rows="4" style="margin-top:8px" placeholder="여기에 붙여넣기"></textarea><div class="btns"><button class="btn ghost" data-act="doRestore">붙여넣은 내용으로 복원</button></div></div>'+
    '<div class="card"><div class="h">전체 삭제</div><div class="sub">모든 데이터를 지우고 처음 상태로 되돌려요.</div><div class="btns"><button class="btn dng" style="flex:1" data-act="doWipe">전체 데이터 삭제</button></div></div>';
 }
 
@@ -1119,12 +1139,22 @@ var acts={
   pfilter:function(d){ pf.filter=d.f; render(); },
   doShare:function(){ var j=backupJson(); db.meta.lastBackup=new Date().toISOString(); save(); if(A&&A.share){ A.share(j); } else { copyText(j); toast('브라우저에서는 복사만 돼요'); } render(); },
   doCopy:function(){ var j=backupJson(); if(copyText(j)){ db.meta.lastBackup=new Date().toISOString(); save(); toast('백업 내용을 복사했어요. 메모나 메신저에 붙여넣어 보관하세요'); render(); } else toast('복사에 실패했어요. "공유로 내보내기"를 이용해 주세요'); },
+  doSaveFile:function(){
+    var name='월세백업-'+today()+'.json';
+    fullBackup().then(function(r){
+      if(r.missing) toast('사진 '+r.missing+'장은 찾지 못해 빠졌어요',4000);
+      if(A&&A.saveFile){ if(!A.saveFile(name,r.json)) toast('저장 화면을 열지 못했어요'); return; }
+      var a=document.createElement('a'); a.href=window.URL.createObjectURL(new Blob([r.json],{type:'application/json'})); a.download=name; a.click(); markBackup();
+    }).catch(function(){ toast('백업을 만들지 못했어요. 사진이 너무 많을 수 있어요',4000); });
+  },
+  doPickBackup:function(){
+    var i=document.createElement('input'); i.type='file'; i.style.display='none'; document.body.appendChild(i);
+    i.onchange=function(){ var f=i.files[0]; i.remove(); if(!f) return; var rd=new FileReader(); rd.onload=function(){ restoreText(String(rd.result)); }; rd.onerror=function(){ toast('파일을 읽지 못했어요'); }; rd.readAsText(f); };
+    i.click();
+  },
   doRestore:function(){
     var ta=document.getElementById('rest'); var txt=ta&&ta.value.trim(); if(!txt){ toast('백업 내용을 붙여넣어 주세요'); return; }
-    var d; try{ d=JSON.parse(txt); }catch(e){ toast('백업 형식이 올바르지 않아요'); return; }
-    var data=d&&d.data? d.data : d;
-    if(!data||!Array.isArray(data.rooms)||!Array.isArray(data.contracts)||!Array.isArray(data.payments)||!Array.isArray(data.tenants)){ toast('백업 형식이 올바르지 않아요'); return; }
-    confirmBox('현재 데이터를 백업 내용으로 바꿀까요?','복원',function(){ var oldV=!(data.meta&&data.meta.schema===SCHEMA); db=Object.assign(blank(),data); if(!db.meta) db.meta={}; if(oldV){ db.meta.schema=0; migrate(db); } save(); nav.stack=[]; nav.tab='home'; render(true); toast('복원했어요'); },'지금 저장된 데이터는 사라져요.');
+    restoreText(txt);
   },
   checkUpdate:function(){ updState='checking'; render(); try{ fetch(UPDATE_API,{headers:{Accept:'application/vnd.github+json'}}).then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(j){ updState=parseLatest(j)||'fail'; render(); }).catch(function(){ updState='fail'; render(); }); }catch(e){ updState='fail'; render(); } },
   updateApp:function(){ openUri(updState&&updState.url?updState.url:UPDATE_URL); },
