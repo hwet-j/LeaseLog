@@ -329,7 +329,7 @@ function viewHome(){
       var sum=g.list.reduce(function(n,y){ return n+y.s.remain; },0), many=g.list.length>1;
       h+='<div class="card"><div class="row tap" style="padding:0;border:0" data-act="room" data-id="'+c.roomId+'"><div class="grow"><b>'+esc(roomLabel(c))+'</b> · '+esc(ten.name||'')+'<div class="sub">'+(many? g.list.length+'개월 밀림 · 가장 오래된 ':'')+periodLabel(c,x.ym)+' 월세 · 납부일 '+kd(x.s.dd)+'</div></div><div class="r"><b style="color:var(--red)">'+won(sum)+'</b><div><span class="chip c-late">'+x.s.days+'일 연체</span></div></div></div>'+
         '<div class="acts"><button class="btn sm" data-act="pay" data-c="'+c.id+'" data-ym="'+x.ym+'">납부 등록</button>'+
-        (ten.phone?'<button class="btn sm line" data-act="smsLate" data-c="'+c.id+'" data-ym="'+x.ym+'">문자</button><button class="btn sm line" data-act="call" data-n="'+esc(ten.phone)+'">전화</button>':'')+'</div></div>';
+        (ten.phone?'<button class="btn sm line" data-act="smsLate" data-c="'+c.id+'" data-ym="'+x.ym+'"'+(many?' data-more="'+(g.list.length-1)+'" data-sum="'+sum+'"':'')+'>문자</button><button class="btn sm line" data-act="call" data-n="'+esc(ten.phone)+'">전화</button>':'')+'</div></div>';
     });
   }
   var bal=db.contracts.filter(function(c){ return c.status==='active' && balanceOf(c)>0 && !c.balPaidOn; });
@@ -1090,7 +1090,7 @@ var acts={
   smsLate:function(d){
     var c=byId(db.contracts,d.c), t=byId(db.tenants,c.tenantId)||{}, r=byId(db.rooms,c.roomId)||{}, p=byId(db.props,r.propId)||{};
     var s=mstat(c,d.ym);
-    var body='['+(p.name?p.name+' ':'')+r.name+'] '+t.name+'님, '+periodLabel(c,d.ym)+' 월세 '+won(s.remain)+'이 아직 확인되지 않았습니다. 확인 부탁드립니다.'+(p.account?' 입금계좌: '+p.account:'');
+    var body='['+(p.name?p.name+' ':'')+r.name+'] '+t.name+'님, '+periodLabel(c,d.ym)+' 월세 '+won(s.remain)+(d.more?' 외 '+Number(d.more)+'개월분(합계 '+won(Number(d.sum))+')':'')+'이 아직 확인되지 않았습니다. 확인 부탁드립니다.'+(p.account?' 입금계좌: '+p.account:'');
     openUri('sms:'+digits(t.phone)+'?body='+encodeURIComponent(body));
   },
   bcast:function(){ go({t:'bcast'}); },
