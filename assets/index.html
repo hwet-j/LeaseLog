@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.16.0';
+var APP_VERSION = '1.16.1';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -138,7 +138,7 @@ function load(){
 var db = load();
 /* 마지막으로 이 화면이 저장·읽은 원문. 비서의 백그라운드 입력(별도 투명 화면)이 같은 저장소에 쓰면 다음에 보일 때 다시 읽는다 */
 var lastRaw=(function(){ try{ return localStorage.getItem(KEY); }catch(e){ return null; } })();
-function save(){ try{ var s=JSON.stringify(db); localStorage.setItem(KEY, s); lastRaw=s; snapSoon(); }catch(e){ toast('저장에 실패했어요'); } }
+function save(){ payIdx=null; try{ var s=JSON.stringify(db); localStorage.setItem(KEY, s); lastRaw=s; snapSoon(); }catch(e){ toast('저장에 실패했어요'); } }
 function syncFromStorage(){ try{ var s=localStorage.getItem(KEY); if(s&&s!==lastRaw){ lastRaw=s; db=load(); render(); } }catch(e){} }
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function byId(arr,id){ for(var i=0;i<arr.length;i++) if(arr[i].id===id) return arr[i]; return null; }
@@ -238,7 +238,16 @@ function termsAt(c,ym){
 }
 function curTerms(c){ return termsAt(c,today().slice(0,7)); }
 function lastTerms(c){ return termsAt(c,'9999-12'); }
-function payFor(c,ym){ return db.payments.filter(function(p){return p.contractId===c.id && p.ym===ym;}).sort(function(a,b){return a.paidOn<b.paidOn?-1:1;}); }
+/* 납부 내역을 계약·청구월로 묶어 둔다. 매번 전체를 훑으면 기록이 쌓일수록 화면이 느려진다.
+   배열이 바뀌거나 저장·다시 그릴 때 새로 만든다. */
+var payIdx=null;
+function payFor(c,ym){
+  if(!payIdx||payIdx.src!==db.payments||payIdx.n!==db.payments.length){
+    payIdx={src:db.payments,n:db.payments.length,map:{}};
+    db.payments.forEach(function(p){ var k=p.contractId+'|'+p.ym; (payIdx.map[k]||(payIdx.map[k]=[])).push(p); });
+  }
+  return (payIdx.map[c.id+'|'+ym]||[]).slice().sort(function(a,b){return a.paidOn<b.paidOn?-1:1;});
+}
 function paidSum(c,ym){ return payFor(c,ym).reduce(function(s,p){return s+n0(p.amount);},0); }
 function mstat(c,ym){
   var tm=termsAt(c,ym), due=tm.rent+tm.fee, paid=paidSum(c,ym), d=dueOf(c,ym), days=diff(d,today());
@@ -275,6 +284,7 @@ function go(s){ nav.stack.push(s); render(true); }
 function setTab(t){ nav.tab=t; nav.stack=[]; render(true); }
 
 function render(reset){
+  payIdx=null;
   var prev=document.getElementById('main'); var st=prev&&!reset? prev.scrollTop:0;
   var top=nav.stack[nav.stack.length-1];
   var title='',sub='',body='',right='',fab='';
