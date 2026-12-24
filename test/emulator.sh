@@ -133,7 +133,14 @@ adb shell input tap $((W/2)) $((H*85/100))
 sleep 5; shot save-picker
 tap_text "SAVE" || tap_text "Save" || tap_text "저장" || { echo "WARN: save button not found"; dump_texts; }
 # 화면 글자는 WebView 접근성 트리에 늦게 반영될 수 있어, 콘솔 로그로 콜백을 확인한다
-saved=0; for i in $(seq 1 15); do adb logcat -d | grep -q "LL-SAVED:ok" && { saved=1; break; }; sleep 2; done; shot saved
+saved=0
+for i in $(seq 1 15); do
+  adb logcat -d | grep -q "LL-SAVED:ok" && { saved=1; break; }
+  sleep 2
+  # 느린 에뮬레이터는 첫 터치를 놓치기도 한다: 저장 화면이 아직 떠 있으면 다시 누른다
+  if top | grep -q documentsui; then tap_text "SAVE" || tap_text "Save" || true; fi
+done
+shot saved
 adb shell cat /sdcard/Download/ll-save-test.json > $OUT/saved.json 2>&1
 if grep -q '"hello":"월세"' $OUT/saved.json && [ $saved = 1 ]; then echo "PASS: file saved with content"; else echo "FAIL: file save"; cat $OUT/saved.json; dump_texts; fail=1; fi
 
