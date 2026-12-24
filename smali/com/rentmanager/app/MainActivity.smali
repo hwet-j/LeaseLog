@@ -10,8 +10,6 @@
 
 .field private volatile pendingCmd:Ljava/lang/String;
 
-.field private volatile pendingSave:Ljava/lang/String;
-
 
 # direct methods
 .method public constructor <init>()V
@@ -480,13 +478,30 @@
     return-void
 .end method
 
-# 저장 위치를 고르는 화면을 연다. 내용은 고른 뒤 finishSave 에서 쓴다.
+# 저장 위치를 고르는 화면을 연다. 고르는 동안 앱이 다시 시작돼도 잃지 않게 내용은 임시 파일에 둔다.
 .method public saveFile(Ljava/lang/String;Ljava/lang/String;)Z
-    .locals 3
+    .locals 4
     .annotation runtime Landroid/webkit/JavascriptInterface;
     .end annotation
 
-    iput-object p2, p0, Lcom/rentmanager/app/MainActivity;->pendingSave:Ljava/lang/String;
+    :try_start_0
+    invoke-direct {p0}, Lcom/rentmanager/app/MainActivity;->pendingSaveFile()Ljava/io/File;
+
+    move-result-object v0
+
+    new-instance v1, Ljava/io/FileOutputStream;
+
+    invoke-direct {v1, v0}, Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V
+
+    const-string v2, "UTF-8"
+
+    invoke-virtual {p2, v2}, Ljava/lang/String;->getBytes(Ljava/lang/String;)[B
+
+    move-result-object v2
+
+    invoke-virtual {v1, v2}, Ljava/io/FileOutputStream;->write([B)V
+
+    invoke-virtual {v1}, Ljava/io/FileOutputStream;->close()V
 
     new-instance v0, Landroid/content/Intent;
 
@@ -508,7 +523,6 @@
 
     const/16 v1, 0x3ea
 
-    :try_start_0
     invoke-virtual {p0, v0, v1}, Landroid/app/Activity;->startActivityForResult(Landroid/content/Intent;I)V
     :try_end_0
     .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
@@ -525,15 +539,29 @@
     return v0
 .end method
 
+.method private pendingSaveFile()Ljava/io/File;
+    .locals 3
+
+    new-instance v0, Ljava/io/File;
+
+    invoke-virtual {p0}, Landroid/content/ContextWrapper;->getCacheDir()Ljava/io/File;
+
+    move-result-object v1
+
+    const-string v2, "pending_save.json"
+
+    invoke-direct {v0, v1, v2}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
+
+    return-object v0
+.end method
+
 # 결과를 window.__saved('ok'|'cancel'|'fail') 로 알린다.
 .method private finishSave(ILandroid/content/Intent;)V
     .locals 5
 
-    iget-object v0, p0, Lcom/rentmanager/app/MainActivity;->pendingSave:Ljava/lang/String;
+    invoke-direct {p0}, Lcom/rentmanager/app/MainActivity;->pendingSaveFile()Ljava/io/File;
 
-    const/4 v1, 0x0
-
-    iput-object v1, p0, Lcom/rentmanager/app/MainActivity;->pendingSave:Ljava/lang/String;
+    move-result-object v0
 
     const-string v2, "cancel"
 
@@ -551,8 +579,6 @@
 
     const-string v2, "fail"
 
-    if-eqz v0, :done
-
     :try_start_0
     invoke-virtual {p0}, Landroid/content/ContextWrapper;->getContentResolver()Landroid/content/ContentResolver;
 
@@ -564,13 +590,11 @@
 
     move-result-object v3
 
-    const-string v4, "UTF-8"
+    invoke-virtual {v0}, Ljava/io/File;->toPath()Ljava/nio/file/Path;
 
-    invoke-virtual {v0, v4}, Ljava/lang/String;->getBytes(Ljava/lang/String;)[B
+    move-result-object v4
 
-    move-result-object v0
-
-    invoke-virtual {v3, v0}, Ljava/io/OutputStream;->write([B)V
+    invoke-static {v4, v3}, Ljava/nio/file/Files;->copy(Ljava/nio/file/Path;Ljava/io/OutputStream;)J
 
     invoke-virtual {v3}, Ljava/io/OutputStream;->close()V
     :try_end_0
@@ -581,9 +605,11 @@
     goto :done
 
     :catch_0
-    move-exception v0
+    move-exception v1
 
     :done
+    invoke-virtual {v0}, Ljava/io/File;->delete()Z
+
     const-string v0, "window.__saved&&window.__saved('"
 
     invoke-virtual {v0, v2}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;

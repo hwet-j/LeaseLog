@@ -141,6 +141,7 @@ for i in $(seq 1 15); do
   if top | grep -q documentsui; then tap_text "SAVE" || tap_text "Save" || true; fi
 done
 shot saved
+adb logcat -d > $OUT/logcat-save.txt
 adb shell cat /sdcard/Download/ll-save-test.json > $OUT/saved.json 2>&1
 if grep -q '"hello":"월세"' $OUT/saved.json && [ $saved = 1 ]; then echo "PASS: file saved with content"; else echo "FAIL: file save"; cat $OUT/saved.json; dump_texts; fail=1; fi
 
