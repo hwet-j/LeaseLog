@@ -125,15 +125,17 @@ shot final
 note "2-2) 파일로 저장 (CREATE_DOCUMENT → 내용 쓰기 → window.__saved)"
 adb shell rm -f /sdcard/Download/ll-save-test.json
 adb shell am force-stop $PKG
+adb logcat -c
 adb shell am start -n $PKG/.MainActivity
 wait_top 60 || echo "WARN: app not on top after 60s"
 sleep 3
 adb shell input tap $((W/2)) $((H*85/100))
 sleep 5; shot save-picker
 tap_text "SAVE" || tap_text "Save" || tap_text "저장" || { echo "WARN: save button not found"; dump_texts; }
-wait_text "SAVED:ok" 30; shot saved
+# 화면 글자는 WebView 접근성 트리에 늦게 반영될 수 있어, 콘솔 로그로 콜백을 확인한다
+saved=0; for i in $(seq 1 15); do adb logcat -d | grep -q "LL-SAVED:ok" && { saved=1; break; }; sleep 2; done; shot saved
 adb shell cat /sdcard/Download/ll-save-test.json > $OUT/saved.json 2>&1
-if grep -q '"hello":"월세"' $OUT/saved.json && grep -q "SAVED:ok" $OUT/ui.xml; then echo "PASS: file saved with content"; else echo "FAIL: file save"; cat $OUT/saved.json; dump_texts; fail=1; fi
+if grep -q '"hello":"월세"' $OUT/saved.json && [ $saved = 1 ]; then echo "PASS: file saved with content"; else echo "FAIL: file save"; cat $OUT/saved.json; dump_texts; fail=1; fi
 
 note "3) AI 비서 인텐트 (rentmanager://assistant) — 콜드 스타트 / 웜 스타트"
 # 데이터가 없는 앱이므로 "없는 호실" 안내 화면이 뜨면 인텐트→네이티브→JS 브릿지→처리→렌더 전체 경로가 동작한 것이다.
