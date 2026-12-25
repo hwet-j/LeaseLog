@@ -75,6 +75,9 @@ adb shell content call --uri content://media --method scan_volume --arg external
 sleep 5
 adb shell content query --uri content://media/external/images/media --projection _display_name 2>&1 | head -5
 adb install -r out-test/signed/rent-aligned-signed.apk || fail=1
+# 고르는 동안 시스템이 앱을 종료하면(예: 앱이 쓰는 글꼴 제공자인 Play 서비스가 재시작될 때 함께 종료) 고른 결과를 받을 화면이 사라진다.
+# 그 종료가 로그에 남은 경우에만 단계를 처음부터 다시 한다(최대 3회). 앱 충돌이나 그냥 전달되지 않은 경우는 그대로 실패다.
+pick_step(){
 adb logcat -c
 adb shell am force-stop $PKG
 adb shell am start -n $PKG/.MainActivity
@@ -126,6 +129,14 @@ top | tee $OUT/top-final.txt
 adb logcat -d > $OUT/logcat-picker.txt
 echo "   app pid: before=$PID0 after=$(adb shell pidof $PKG | tr -d '\r')"
 grep -E "ActivityTaskManager|ActivityManager: (Kill|Process|Start proc)|lowmemorykiller|chromium|SecurityException" $OUT/logcat-picker.txt | grep -E "rentmanager|documentsui|lowmemory|chromium|Security" | tail -25 | cut -c1-240
+}
+for try in 1 2 3; do
+  pick_step
+  grep -Eqi "chooser|resolver|intentresolver" $OUT/top-final.txt && break
+  grep -qE "ActivityManager: Killing $PID0:$PKG/.*depends on provider" $OUT/logcat-picker.txt || break
+  grep -A2 "FATAL EXCEPTION" $OUT/logcat-picker.txt | grep -q "Process: $PKG" && { echo "FAIL: crash in picker step"; fail=1; break; }
+  echo "NOTE: system killed the app while the picker was open (try $try), running the step again"
+done
 if grep -Eqi "chooser|resolver|intentresolver" $OUT/top-final.txt; then echo "PASS: file delivered to WebView (JS called Android.share with test.png)"; else echo "FAIL: file not delivered"; fail=1; fi
 shot final
 
