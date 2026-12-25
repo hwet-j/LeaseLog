@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">월세 관리</string>
+    <string name="sc_unpaid">미납 보기</string>
+    <string name="sc_repair">수리 접수</string>
+    <string name="sc_income">월별 수입</string>
 </resources>
