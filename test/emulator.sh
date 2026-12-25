@@ -130,6 +130,9 @@ if grep -Eqi "chooser|resolver|intentresolver" $OUT/top-final.txt; then echo "PA
 shot final
 
 note "2-2) 파일로 저장 (CREATE_DOCUMENT → 내용 쓰기 → window.__saved)"
+# 앞 단계가 연 공유 창은 앱을 강제 종료해도 남아 앱을 가릴 수 있다: 닫힌 것을 확인하고 넘어간다
+for i in $(seq 1 10); do top | grep -Eqi "chooser|resolver" || break; adb shell input keyevent KEYCODE_BACK; sleep 2; done
+top | grep -Eqi "chooser|resolver" && echo "WARN: share sheet still open"
 adb shell rm -f /sdcard/Download/ll-save-test.json
 adb shell am force-stop $PKG
 adb logcat -c
