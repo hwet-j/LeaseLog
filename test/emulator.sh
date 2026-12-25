@@ -82,6 +82,7 @@ wait_top 60 || echo "WARN: app not on top after 60s"
 sleep 3
 read W H <<< "$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')"
 note "screen ${W}x${H}; tapping WebView test bar"
+PID0=$(adb shell pidof $PKG | tr -d '\r')
 adb shell input tap $((W/2)) $((H/4))
 sleep 4; shot picker; top | tee $OUT/top.txt
 if grep -q "rentmanager" $OUT/top.txt; then echo "FAIL: picker did not open"; fail=1; fi
@@ -121,6 +122,10 @@ done
 for i in $(seq 1 20); do top | grep -Eqi "chooser|resolver|intentresolver" && break; sleep 3; done
 shot after
 top | tee $OUT/top-final.txt
+# 다음 단계가 로그를 지우므로 실패 원인을 알 수 있게 여기서 남긴다
+adb logcat -d > $OUT/logcat-picker.txt
+echo "   app pid: before=$PID0 after=$(adb shell pidof $PKG | tr -d '\r')"
+grep -E "ActivityTaskManager|ActivityManager: (Kill|Process|Start proc)|lowmemorykiller|chromium|SecurityException" $OUT/logcat-picker.txt | grep -E "rentmanager|documentsui|lowmemory|chromium|Security" | tail -25 | cut -c1-240
 if grep -Eqi "chooser|resolver|intentresolver" $OUT/top-final.txt; then echo "PASS: file delivered to WebView (JS called Android.share with test.png)"; else echo "FAIL: file not delivered"; fail=1; fi
 shot final
 
