@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.16.1';
+var APP_VERSION = '1.16.2';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -129,17 +129,31 @@ var KEY = 'rentapp.v1';
 /* ───────── 데이터 ───────── */
 var SCHEMA=2;
 function blank(){ return {props:[],rooms:[],tenants:[],contracts:[],payments:[],utils:[],repairs:[],files:[],meta:{lastBackup:null,created:new Date().toISOString(),schema:SCHEMA}}; }
+var loadBroken=false;
 function load(){
-  try{ var s=localStorage.getItem(KEY); if(s){ var d=Object.assign(blank(),JSON.parse(s));
+  var s=null; try{ s=localStorage.getItem(KEY); }catch(e){}
+  if(!s) return blank();
+  try{ var d=Object.assign(blank(),JSON.parse(s));
     if(!d.meta) d.meta={}; if(d.meta.schema!==SCHEMA){ try{ localStorage.setItem(KEY+'.bak-v1',s); }catch(e){} migrate(d); try{ localStorage.setItem(KEY,JSON.stringify(d)); }catch(e){} }
-    return d; } }catch(e){}
+    return d; }
+  catch(e){ /* 읽을 수 없는 원본을 빈 데이터로 덮어쓰기 전에 따로 보관한다 */ try{ localStorage.setItem(KEY+'.broken',s); }catch(e2){} loadBroken=true; }
   return blank();
 }
 var db = load();
 /* 마지막으로 이 화면이 저장·읽은 원문. 비서의 백그라운드 입력(별도 투명 화면)이 같은 저장소에 쓰면 다음에 보일 때 다시 읽는다 */
 var lastRaw=(function(){ try{ return localStorage.getItem(KEY); }catch(e){ return null; } })();
-function save(){ payIdx=null; try{ var s=JSON.stringify(db); localStorage.setItem(KEY, s); lastRaw=s; snapSoon(); }catch(e){ toast('저장에 실패했어요'); } }
-function syncFromStorage(){ try{ var s=localStorage.getItem(KEY); if(s&&s!==lastRaw){ lastRaw=s; db=load(); render(); } }catch(e){} }
+/* 저장 성공 여부를 돌려준다. 실패 안내는 뒤따르는 '저장했어요' 토스트에 가려지지 않게 창으로 띄운다 */
+function save(){ payIdx=null; try{ var s=JSON.stringify(db); localStorage.setItem(KEY, s); lastRaw=s; snapSoon(); return true; }
+  catch(e){ setTimeout(function(){ infoBox('저장하지 못했어요','방금 바꾼 내용이 휴대폰에 저장되지 않았어요. 저장 공간을 확인하고, 앱을 닫기 전에 더보기 → 백업에서 백업해 두세요.'); },50); return false; } }
+/* 바뀐 항목만 기존 객체에 덮어쓴다: 열려 있는 수정 창이 들고 있는 객체가 버려지면 거기서 저장한 내용이 사라진다 */
+function adopt(d){
+  Object.keys(d).forEach(function(k){
+    if(!Array.isArray(d[k])||!Array.isArray(db[k])){ db[k]=d[k]; return; }
+    var old={}; db[k].forEach(function(x){ if(x&&x.id) old[x.id]=x; });
+    db[k]=d[k].map(function(n){ var o=n&&old[n.id]; if(!o) return n; if(JSON.stringify(o)!==JSON.stringify(n)){ Object.keys(o).forEach(function(p){ delete o[p]; }); Object.assign(o,n); } return o; });
+  });
+}
+function syncFromStorage(){ try{ var s=localStorage.getItem(KEY); if(s&&s!==lastRaw){ JSON.parse(s); lastRaw=s; adopt(load()); payIdx=null; render(); } }catch(e){} }
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function byId(arr,id){ for(var i=0;i<arr.length;i++) if(arr[i].id===id) return arr[i]; return null; }
 
@@ -450,7 +464,7 @@ function contractCard(c, mode){
   if(c.agency||c.agencyTel) h+=kv('중개사무소',esc(c.agency||'')+(c.agencyTel?' <button class="btn sm line" style="margin-left:6px" data-act="call" data-n="'+esc(c.agencyTel)+'">'+esc(c.agencyTel)+'</button>':''));
   h+=kv('비고',nl(c.memo||''));
   if(c.status==='active') h+='<div class="btns"><button class="btn ghost" data-act="chgTerms" data-id="'+c.id+'">금액 변경</button><button class="btn ghost" data-act="renew" data-id="'+c.id+'">계약 갱신</button><button class="btn dng" data-act="endC" data-id="'+c.id+'">퇴실 처리</button></div>';
-  else if(c.status==='ended' && !activeOf(c.roomId)) h+='<div class="btns"><button class="btn ghost" data-act="reopen" data-id="'+c.id+'">퇴실 취소 (계약 재개)</button></div>';
+  else if(!activeOf(c.roomId)) h+='<div class="btns"><button class="btn ghost" data-act="reopen" data-id="'+c.id+'">'+(c.status==='ended'?'퇴실 취소':'갱신 취소')+' (계약 재개)</button></div>';
   return h+'</div>';
 }
 function monthRow(c,ym){
@@ -493,7 +507,7 @@ function filesCard(c){
   return '<div class="card"><div class="h">첨부 사진 <span class="sub">계약서·영수증</span></div>'+
     (fl.length? '<div class="thumbs">'+fl.map(function(f){ return '<div class="thumb" data-act="viewFile" data-id="'+f.id+'"><img data-fid="'+f.id+'" alt=""><span>'+esc(f.kind)+'</span></div>'; }).join('')+'</div>' : '<div class="sub" style="margin:6px 0">아직 첨부한 사진이 없어요.</div>')+
     '<div class="btns"><button class="btn sm line" data-act="addFile" data-c="'+c.id+'" data-k="계약서">계약서</button><button class="btn sm line" data-act="addFile" data-c="'+c.id+'" data-k="영수증">영수증</button><button class="btn sm line" data-act="addFile" data-c="'+c.id+'" data-k="기타">기타</button></div>'+
-    '<div class="sub" style="margin-top:6px">위 버튼으로 사진을 골라 추가해요. 이 휴대폰에만 저장되고 백업에는 포함되지 않아요.</div></div>';
+    '<div class="sub" style="margin-top:6px">위 버튼으로 사진을 골라 추가해요. 이 휴대폰에만 저장돼요. 백업은 「파일로 저장」에만 사진이 담겨요.</div></div>';
 }
 
 /* ───────── 세입자 ───────── */
@@ -698,7 +712,7 @@ function repairFilesCard(r){
   return '<div class="card"><div class="h">사진 <span class="sub">하자 · 수리 전후</span></div>'+
     (fl.length? '<div class="thumbs">'+fl.map(function(f){ return '<div class="thumb" data-act="viewFile" data-id="'+f.id+'"><img data-fid="'+f.id+'" alt=""><span>'+esc(f.kind)+'</span></div>'; }).join('')+'</div>' : '')+
     '<div class="btns"><button class="btn sm line" data-act="addFile" data-c="'+r.id+'" data-k="하자 사진">하자</button><button class="btn sm line" data-act="addFile" data-c="'+r.id+'" data-k="수리 전">수리 전</button><button class="btn sm line" data-act="addFile" data-c="'+r.id+'" data-k="수리 후">수리 후</button></div>'+
-    '<div class="sub" style="margin-top:6px">이 휴대폰에만 저장되고 백업에는 포함되지 않아요.</div></div>';
+    '<div class="sub" style="margin-top:6px">이 휴대폰에만 저장돼요. 백업은 「파일로 저장」에만 사진이 담겨요.</div></div>';
 }
 function viewRepair(r){
   var st=RSTAT[r.status]||RSTAT.req;
@@ -932,11 +946,14 @@ function roomForm(id){
     },
     onDelete:r? function(){ closeSheet(); confirmBox('"'+r.name+'" 호실을 삭제할까요?','삭제',function(){
       var cids=db.contracts.filter(function(c){return c.roomId===r.id;}).map(function(c){return c.id;});
+      var own=cids.concat(RP().filter(function(x){return x.roomId===r.id;}).map(function(x){return x.id;}));
+      db.files=db.files.filter(function(f){ if(own.indexOf(f.ownerId)<0) return true; fdel(f.id); return false; });
+      db.repairs=RP().filter(function(x){return x.roomId!==r.id;});
       db.payments=db.payments.filter(function(p){return cids.indexOf(p.contractId)<0;});
       db.contracts=db.contracts.filter(function(c){return c.roomId!==r.id;});
       db.utils=db.utils.filter(function(u){return u.roomId!==r.id;});
       db.rooms=db.rooms.filter(function(x){return x!==r;});
-      save(); nav.stack=[]; render(true); toast('삭제했어요'); },'이 호실의 계약과 납부 기록, 호실 특이사항도 함께 삭제돼요.'); } : null});
+      save(); nav.stack=[]; render(true); toast('삭제했어요'); },'이 호실의 계약과 납부 기록, 수리·하자, 사진, 호실 특이사항도 함께 삭제돼요.'); } : null});
 }
 var TFIELDS=[
   {k:'name',l:'계약자(세입자) 이름',req:1},
@@ -998,6 +1015,7 @@ function contractForm(pre,cid){
     },
     onSave:function(v){
       if(v.end<v.start){ toast('만기일이 계약일보다 빨라요'); return false; }
+      if(!c && activeOf(roomId)){ toast('이미 입주 중인 계약이 있어요'); return false; }
       var tid=v.tenantId;
       if(tid==='new'){
         var nt={id:uid(),name:v.nName,phone:v.nPhone,guardian:v.nGuardian,guardianPhone:v.nGuardianPhone,notes:[]};
@@ -1005,7 +1023,7 @@ function contractForm(pre,cid){
       }
       var data={tenantId:tid,deposit:v.deposit,downPay:Math.min(v.downPay,v.deposit)||0,downPaidOn:v.downPaidOn,balPaidOn:v.balPaidOn,rent:v.rent,fee:v.fee,start:v.start,end:v.end,payDay:Number(v.payDay),agency:v.agency,agencyTel:v.agencyTel,memo:v.memo};
       if(c){ Object.assign(c,data); if(c.status==='ended') c.depositReturned=!!v.depositReturned; }
-      else { if(activeOf(roomId)){ toast('이미 입주 중인 계약이 있어요'); return false; } db.contracts.push(Object.assign({id:uid(),roomId:roomId,status:'active',endedOn:null,depositReturned:false},data)); }
+      else { db.contracts.push(Object.assign({id:uid(),roomId:roomId,status:'active',endedOn:null,depositReturned:false},data)); }
       save(); render(); toast('저장했어요');
     },
     onDelete:c? function(){ closeSheet(); confirmBox('이 계약을 삭제할까요?','삭제',function(){
@@ -1018,7 +1036,7 @@ function endForm(c){
   openForm({title:'퇴실 처리',sub:'퇴실일 이후의 월세는 청구되지 않아요.',values:{endedOn:today(),depositReturned:false},fields:[
     {k:'endedOn',l:'퇴실일',type:'date',req:1},
     {k:'depositReturned',l:'보증금 반환 완료',type:'check'}],saveLabel:'퇴실 처리',
-    onSave:function(v){ c.status='ended'; c.endedOn=v.endedOn; c.depositReturned=!!v.depositReturned; save(); render(); toast('퇴실 처리했어요'); }});
+    onSave:function(v){ if(v.endedOn<c.start){ toast('퇴실일이 계약일보다 빨라요'); return false; } c.status='ended'; c.endedOn=v.endedOn; c.depositReturned=!!v.depositReturned; save(); render(); toast('퇴실 처리했어요'); }});
 }
 function renewForm(c){
   var ns=addD(c.end,1);
@@ -1031,7 +1049,9 @@ function renewForm(c){
     onChange:function(e,el){ if(e.target.id==='f_start' && e.target.value) el('end').value=yearLater(e.target.value); },
     onSave:function(v){
       if(v.end<v.start){ toast('만기일이 시작일보다 빨라요'); return false; }
-      c.status='renewed'; c.endedOn=c.end;
+      if(v.start<=c.start){ toast('새 계약은 기존 계약일보다 뒤여야 해요'); return false; }
+      /* 만기 전에 새 계약을 시작하면 기존 계약은 그 전날까지만: 같은 기간이 두 번 청구되지 않게 */
+      c.status='renewed'; c.endedOn=v.start<=c.end? addD(v.start,-1) : c.end;
       db.contracts.push({id:uid(),roomId:c.roomId,tenantId:c.tenantId,status:'active',endedOn:null,depositReturned:false,deposit:v.deposit,rent:v.rent,fee:v.fee,start:v.start,end:v.end,payDay:c.payDay,agency:c.agency,agencyTel:c.agencyTel,memo:c.memo});
       save(); render(); toast('갱신했어요'); }});
 }
@@ -1173,7 +1193,7 @@ var acts={
   },
   checkUpdate:function(){ updState='checking'; render(); try{ fetch(UPDATE_API,{headers:{Accept:'application/vnd.github+json'}}).then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(j){ updState=parseLatest(j)||'fail'; render(); }).catch(function(){ updState='fail'; render(); }); }catch(e){ updState='fail'; render(); } },
   updateApp:function(){ openUri(updState&&updState.url?updState.url:UPDATE_URL); },
-  doWipe:function(){ confirmBox('모든 데이터를 삭제할까요?','전체 삭제',function(){ confirmBox('정말 삭제할까요? 되돌릴 수 없어요.','네, 삭제합니다',function(){ db.files.forEach(function(f){ fdel(f.id); }); db=blank(); save(); nav.stack=[]; nav.tab='home'; render(true); toast('삭제했어요'); }); },'백업하지 않았다면 복구할 수 없어요.'); }
+  doWipe:function(){ confirmBox('모든 데이터를 삭제할까요?','전체 삭제',function(){ confirmBox('정말 삭제할까요? 되돌릴 수 없어요.','네, 삭제합니다',function(){ db.files.forEach(function(f){ fdel(f.id); }); ['.bak-v1','.broken'].forEach(function(x){ try{ localStorage.removeItem(KEY+x); }catch(e){} }); db=blank(); save(); nav.stack=[]; nav.tab='home'; render(true); toast('삭제했어요'); }); },'백업하지 않았다면 복구할 수 없어요.'); }
 };
 document.addEventListener('click',function(e){
   var el=e.target.closest&&e.target.closest('[data-act]'); if(!el) return;
@@ -1208,6 +1228,7 @@ function findRoom(name,building){
   if(list.length>1) return {err:'"'+name+'" 호실이 여러 건물에 있어요. 건물 이름을 함께 알려 주세요.\n'+list.map(function(r){return roomName(r.id);}).join(', ')};
   return {room:list[0]};
 }
+var NOSAVE='휴대폰에 저장하지 못했어요. LeaseLog 를 열어 저장 공간을 확인해 주세요.';
 function aPayment(c,id){
   var T='납부를 등록할 수 없어요', auto=c.auto===true&&!!id;
   function fail(m){ if(auto){ qSend(id,{ok:false,error:m}); } else infoBox(T,m); }
@@ -1226,7 +1247,7 @@ function aPayment(c,id){
   if(auto){
     /* 같은 입금이 이미 있으면 다시 넣지 않는다 (비서가 같은 요청을 다시 보낸 경우) */
     var dup=payFor(ct,ym).filter(function(p){ return p.paidOn===paidOn && Number(p.amount)===amount; })[0];
-    if(!dup){ db.payments.push({id:uid(),contractId:ct.id,ym:ym,paidOn:paidOn,amount:amount,memo:aStr(c.memo,100)}); save(); render(); }
+    if(!dup){ db.payments.push({id:uid(),contractId:ct.id,ym:ym,paidOn:paidOn,amount:amount,memo:aStr(c.memo,100)}); if(!save()){ db.payments.pop(); payIdx=null; return fail(NOSAVE); } render(); }
     var s2=mstat(ct,ym);
     return qSend(id,{ok:true,what:'record_payment',data:{room:roomName(rm.room.id),period:periodLabel(ct,ym),paidOn:paidOn,amount:amount,duplicate:!!dup,billed:s2.due,remaining:s2.remain,status:s2.remain<=0?'paid':'partial'}});
   }
@@ -1251,7 +1272,7 @@ function aRepair(c,id){
     var rm2=pre.roomId? byId(db.rooms,pre.roomId) : null, pid2=rm2? rm2.propId : (pre.propId||(db.props[0]&&db.props[0].id)||'');
     var rec={propId:pid2,roomId:pre.roomId||'',title:pre.title,kind:pre.kind||'기타',urgent:!!pre.urgent,status:'req',reportedOn:today(),schedOn:'',doneOn:'',vendor:'',vendorTel:'',cost:'',payer:'none',memo:pre.memo||''};
     var dupR=RP().filter(function(r){ return r.title===rec.title && r.roomId===rec.roomId && r.propId===rec.propId && r.status==='req' && r.reportedOn===rec.reportedOn; })[0];
-    if(!dupR){ rec.id=uid(); RP().push(rec); save(); render(); }
+    if(!dupR){ rec.id=uid(); RP().push(rec); if(!save()){ RP().pop(); return fail(NOSAVE); } render(); }
     return qSend(id,{ok:true,what:'register_repair',data:{location:pre.roomId? roomName(pre.roomId) : '건물 공용',title:pre.title,kind:rec.kind,urgent:!!pre.urgent,duplicate:!!dupR}});
   }
   repairForm(null,pre);
@@ -1466,6 +1487,7 @@ window.__back=function(){
 };
 window.__rent={get db(){return db;},set db(v){db=v;save();render(true);},render:render,acts:acts,cmpVer:cmpVer,parseLatest:parseLatest};
 render(true);
+if(loadBroken) infoBox('저장된 내용을 읽지 못했어요','원본은 휴대폰에 따로 보관했어요. 백업 파일이 있으면 더보기 → 백업에서 복원해 주세요.');
 window.__assistantPoll();
 snapSoon();
 })();
