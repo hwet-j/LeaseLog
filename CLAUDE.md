@@ -29,6 +29,7 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 - 계좌: props.accBank/accNo/accHolder (→ `account` 문자열 합성, 연체 문자에 사용), tenants.refundAcct(보증금 반환 계좌).
 - 기간 표기: `periodLabel` → '11월분 (11/12-12/11)'.
 - repairs[]: 수리·하자 `{id,propId,roomId('' = 건물 공용),title,kind,urgent,status req|sched|done|cancel,reportedOn,schedOn,doneOn,vendor,vendorTel,cost,payer none|owner|tenant,memo}`. 더보기 → 수리·하자(목록·필터·상태 변경), 호실 상세 카드, 홈 '처리 중인 수리·하자' 카드. 사진은 files[] 에 `ownerId=수리 id`, kind '하자 사진|수리 전|수리 후' (백업 미포함). 호실별·건물 공용 모두 이 앱 안에서 관리한다(별도 앱 없음).
+- contracts.docs[]: 기록용 계약서 `{id,on,landlord,terms,rows[[항목,값]]}` (호실·계약 화면 「계약서」). 작성한 시점의 내용을 그대로 보관해 계약을 고쳐도 바뀌지 않는다. 보기·공유(글자)·파일 저장(HTML, `Android.saveFile`)·삭제. 임대인 이름은 `meta.landlord` 에 기억. 서명이 없어 법적 계약서를 대신하지 않는다고 문서에 표시한다.
 - utils[]: 공과금 `{roomId,kind,ym,prev,cur,unit,amount,paidOn,note}` (더보기 → 공과금, 미수 건 문자 안내).
 - files[]: 첨부 사진 메타 `{id,ownerId(계약),kind,date}`. 이미지 본문은 IndexedDB `rentapp-files`(JPEG dataURL, 최대 1600px)에 저장되어 글자 백업(공유·복사)에는 없고 **'파일로 저장' 백업에는 `images` 로 포함**(v1.15.0~). 파일 선택은 smali `MainActivity$Chrome.onShowFileChooser` → `MainActivity.pickFile/onActivityResult`.
 - 내보내기: 탭 구분 텍스트를 복사/공유 (엑셀·구글시트 붙여넣기). 실제 .xlsx 파일 저장은 미구현(네이티브 파일 저장 필요).
@@ -47,12 +48,18 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 
 ## AI 비서 연동 (rentmanager://assistant)
 내 AI 비서 앱(`com.hwetj.assistant`)이 `rentmanager://assistant?cmd=<URL인코딩된 JSON>` 으로 요청을 보내면, 이 앱이 **값이 채워진 기존 폼**을 연다.
-- **기본은 자동 저장 없음**: 사용자가 폼의 저장 버튼을 눌러야 반영된다. 단 `op:'record_payment'`·`op:'register_repair'` 에 `auto:true` 를 주면(v1.11.0~) 폼 없이 바로 저장하고, 결과(`{ok,what,data}`, 연락처·메모 없음)를 `Android.replyAssistant` 로 돌려준다. 같은 입금(계약·월분·날짜·금액)·같은 날 같은 수리 제목은 중복 저장하지 않고 `duplicate:true` 로 알린다. 세입자·입주 계약 등록은 여전히 폼. 폼/화면을 여는 요청은 데이터를 돌려주지 않고, 읽기는 `op:'query'` 로만 가능하다 (아래).
+- **기본은 자동 저장 없음**: 사용자가 폼의 저장 버튼을 눌러야 반영된다. 단 `op:'record_payment'`·`op:'register_repair'` 와 아래 '직접 저장' 작업에 `auto:true` 를 주면(v1.11.0~) 폼 없이 바로 저장하고, 결과(`{ok,what,data}`, 연락처·메모 없음)를 `Android.replyAssistant` 로 돌려준다. 같은 입금(계약·월분·날짜·금액)·같은 날 같은 수리 제목은 중복 저장하지 않고 `duplicate:true` 로 알린다. `op:'register_tenant'` 는 폼(구버전 비서용). 폼/화면을 여는 요청은 데이터를 돌려주지 않고, 읽기는 `op:'query'` 로만 가능하다 (아래).
 - 흐름: 인텐트 → `MainActivity.handleIntent`(smali)가 `pendingCmd` 에 보관 → `window.__assistantPoll()` 호출 → JS 브릿지 `Android.takeCommand()` 로 1회 소비 → `window.__assistant(cmd)`. 콜드 스타트는 JS 초기화 끝에서 poll.
 - 요청 JSON: `{v:1, id, ts(ms), op, ...}`. `id` 가 직전 요청과 같거나 `ts` 가 10분 넘게 지나면 무시 (재시작 시 재실행 방지).
 - `op:'record_payment'`: `room`(필수, "101"/"101호"), `building`(같은 이름 호실이 여러 건물일 때), `amount`(원, 정수), `paidOn`(YYYY-MM-DD, 생략 시 오늘), `period`(YYYY-MM 청구월, 생략 시 가장 오래된 미납월), `memo`. → `openPay` 폼.
 - `op:'register_tenant'`: `name`(필수), `phone`, `guardian`, `guardianPhone`. `room` 이 있으면 입주 계약 폼(`contractForm`)을 열고 `deposit`, `rent`, `fee`, `start`, `end`, `payDay` 도 채운다. 이름+전화가 같은 기존 세입자는 재사용. `room` 이 없으면 세입자 폼만 연다.
 - `op:'register_repair'`: `title`(필수), `room`(+`building`) 또는 `building`(건물 공용), `kind`(누수·전기·보일러·난방·수도·배관·도배·장판·창호·문·가전·시설·기타), `memo`, `urgent`. → 값이 채워진 수리·하자 등록 폼(`repairForm`), 자동 저장 없음.
+- **직접 저장 (`auto:true` 필수, v1.18.0~)**: 폼 없이 저장하고 결과를 돌려준다. 폼과 같은 규칙으로 검사하고, 실패하면 바꾸기 전으로 되돌린다(`aDirect`·`AOPS`). 계약은 `room`(+`building`)이나 `tenant`(이름)로 찾고, 둘 다 주면 둘 다 맞아야 한다.
+  - `move_in`(`name`,`room`,`rent` 필수; `phone`,`guardian`,`guardianPhone`,`deposit`,`downPay`,`downPaidOn`,`balPaidOn`,`fee`,`start`,`end`,`payDay`,`memo`. `room` 이 없으면 세입자만) · `move_out`(`endedOn`,`depositReturned` → `unpaid`,`lastPeriod`) · `reopen`(퇴실 취소)
+  - `edit_contract`(`start`,`end`,`payDay`,`deposit`,`downPay`,`downPaidOn`,`balPaidOn`; `endedOn`·`depositReturned` 를 주면 퇴실한 최근 계약. 이미 기록한 입금이 기간 밖으로 밀려나는 변경은 거절) · `change_terms`(`rent`,`fee`,`from`) · `renew`(`start`,`end`,`deposit`,`rent`,`fee`)
+  - `tenant_info`(`newName`,`phone`,`guardian`,`guardianPhone`,`note` 추가) · `add_room`(`room`,`building`,`kind`,`newBuilding`) · `repair_status`(`title`,`status`=req|sched|done|cancel,`date`,`cost`,`payer`) · `delete_payment`(`paidOn`,`amount`,`period` 중 하나 이상, 한 건일 때만)
+  - `contract_doc`(`date`,`landlord`,`terms`) → 기록용 계약서.
+  - 결과에는 이름·호실·날짜·금액만 넣고 연락처·보호자·메모·특약·계좌는 돌려주지 않는다. 테스트: `test/lease.test.mjs`.
 - `op:'show'` (조회용 화면 열기, 데이터 변경·응답 없음): `screen` = `income`(월별 수입, `year` 또는 `ym` 으로 연도 지정, `ym` 을 주면 그 달 막대 강조) · `payments`(납부 내역, `ym`, `filter`=all|unpaid|paid) · `home` · `rooms` · `tenants` · `utilities` · `repairs`(`status`=open|done|all). 열려 있던 폼은 닫는다.
 - `op:'query'` (**읽기 전용 조회**, 폼·화면 이동 없음, 열려 있는 폼도 닫지 않음): `what` = `overview`(이번 달 수금/청구, 호실·공실, 미납 건수·합계, 60일 내 만기) · `income`(`year`, 월별 입금/청구) · `unpaid`(미납·일부납부 건, `overdue`) · `payments`(`ym`, 그 달에 입금된 내역) · `rooms`(호실 현황) · `tenants`(계약 목록: 이름·호실·상태·기간) · `repairs`(`status`=open|done|all: 위치·제목·분류·상태·날짜·비용·부담, 업체·연락처·메모 제외). overview 에는 `openRepairs`(처리 중 건수). 결과는 JS 가 `Android.replyAssistant(id, json)` 으로 넘기고, smali 가 `hwetassistant://result?id=<id>&app=leaselog&data=<URL인코딩 JSON>` 인텐트를 **패키지 `com.hwetj.assistant` 로 고정**해 보낸다(요청에서 받은 값으로 대상을 바꾸지 않음, 비서 앱이 없으면 조용히 무시). JSON = `{ok:true,what,data}` 또는 `{ok:false,error}`, 40KB 미만, 목록은 150건까지(`truncated`). **연락처·주민/보호자 정보·계좌·메모/특이사항은 어떤 결과에도 넣지 않는다** (`test/assistant.test.mjs` 의 개인정보 테스트가 검증). 같은 id 재전송·10분 경과 요청은 답하지 않는다.
 - 모든 입력은 `aStr/aDate/aMoney/aYm` 으로 검증하고, 화면에는 `esc()` 로만 출력한다. 오류는 `infoBox` 로 안내하고 데이터를 바꾸지 않는다.

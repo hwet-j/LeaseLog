@@ -522,8 +522,22 @@
 
     invoke-virtual {v0, v1}, Landroid/content/Intent;->addCategory(Ljava/lang/String;)Landroid/content/Intent;
 
+    const-string v1, ".html"
+
+    invoke-virtual {p1, v1}, Ljava/lang/String;->endsWith(Ljava/lang/String;)Z
+
+    move-result v1
+
+    if-eqz v1, :json
+
+    const-string v1, "text/html"
+
+    goto :typed
+
+    :json
     const-string v1, "application/json"
 
+    :typed
     invoke-virtual {v0, v1}, Landroid/content/Intent;->setType(Ljava/lang/String;)Landroid/content/Intent;
 
     const-string v1, "android.intent.extra.TITLE"
