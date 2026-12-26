@@ -74,6 +74,12 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 - 구버전 LeaseLog(1.14.0 미만)에는 `assistant-bg` 주소가 없어서 비서가 기존 `rentmanager://assistant`(앱이 잠깐 열림)로 되돌아간다.
 - `test/emulator.sh` 3단계에서 투명 화면이 떠서 스스로 닫히는지 확인. **실기기에서의 체감(깜빡임 여부)은 아직 확인 못 함.**
 
+## 자동 백업 · 앱 바로가기 (v1.17.0~)
+- 더보기 → 백업 → 자동 백업: `Android.pickFolder()`(OPEN_DOCUMENT_TREE, 권한 유지) → `window.__folder(uri)`. 이후 앱을 열거나 다시 볼 때 하루 한 번 `autoBackup()` 이 사진 포함 백업을 `Android.writeToFolder(uri,name,json)` 로 쓴다. 내용이 그대로면 건너뛰고 최근 7개만 남긴다(`Android.deleteDoc`, 이 앱이 만든 파일만). 데이터가 비었거나 읽기에 실패한 상태, 비서의 투명 화면에서는 하지 않는다.
+- 폴더 주소·상태는 localStorage `rentapp.auto` 에 따로 두고 백업에는 담지 않는다. 앱이 꺼져 있을 때는 저장하지 않는다(WebView 저장소라 앱이 떠 있어야 읽힘).
+- 앱 아이콘 바로가기: `res/xml/shortcuts.xml` → `rentmanager://assistant?cmd={"shortcut":"unpaid|repair|income"}` → `openShortcut()`. 화면만 열고 데이터를 바꾸지 않는다.
+- 테스트: `test/autobackup.test.mjs`, `test/emulator.sh` 2-3·3단계.
+
 ## 앱 업데이트 확인 (v1.13.0~)
 - 더보기 → 📲 앱 업데이트: `새 버전 확인` 이 `https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest` (공개 릴리스 정보) 한 곳만 읽어 자산 이름 `rent-manager-v<버전>.apk` 의 버전을 `APP_VERSION` 과 비교(`cmpVer`/`parseLatest`). 새 버전이면 `⬇️ 최신 APK 받기` 가 그 APK 주소(`https://github.com/` 만 허용)를 브라우저로 연다. 확인 전이면 릴리스 페이지를 연다.
 - **v1.13.0 부터 `android.permission.INTERNET` 이 매니페스트에 있다** (버전 확인용). 이 앱의 데이터는 어디로도 보내지 않으며, 요청에는 사용자 데이터가 들어가지 않는다. 다른 용도로 네트워크를 쓰지 말 것.

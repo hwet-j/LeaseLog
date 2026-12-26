@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:enabled="true" android:icon="@drawable/sc_unpaid" android:shortcutId="unpaid" android:shortcutShortLabel="@string/sc_unpaid">
+        <intent android:action="android.intent.action.VIEW" android:data="rentmanager://assistant?cmd=%7B%22shortcut%22%3A%22unpaid%22%7D" android:targetClass="com.rentmanager.app.MainActivity" android:targetPackage="com.rentmanager.app"/>
+    </shortcut>
+    <shortcut android:enabled="true" android:icon="@drawable/sc_repair" android:shortcutId="repair" android:shortcutShortLabel="@string/sc_repair">
+        <intent android:action="android.intent.action.VIEW" android:data="rentmanager://assistant?cmd=%7B%22shortcut%22%3A%22repair%22%7D" android:targetClass="com.rentmanager.app.MainActivity" android:targetPackage="com.rentmanager.app"/>
+    </shortcut>
+    <shortcut android:enabled="true" android:icon="@drawable/sc_income" android:shortcutId="income" android:shortcutShortLabel="@string/sc_income">
+        <intent android:action="android.intent.action.VIEW" android:data="rentmanager://assistant?cmd=%7B%22shortcut%22%3A%22income%22%7D" android:targetClass="com.rentmanager.app.MainActivity" android:targetPackage="com.rentmanager.app"/>
+    </shortcut>
+</shortcuts>

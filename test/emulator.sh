@@ -75,6 +75,9 @@ adb shell content call --uri content://media --method scan_volume --arg external
 sleep 5
 adb shell content query --uri content://media/external/images/media --projection _display_name 2>&1 | head -5
 adb install -r out-test/signed/rent-aligned-signed.apk || fail=1
+# 고르는 동안 시스템이 앱을 종료하면(예: 앱이 쓰는 글꼴 제공자인 Play 서비스가 재시작될 때 함께 종료) 고른 결과를 받을 화면이 사라진다.
+# 그 종료가 로그에 남은 경우에만 단계를 처음부터 다시 한다(최대 3회). 앱 충돌이나 그냥 전달되지 않은 경우는 그대로 실패다.
+pick_step(){
 adb logcat -c
 adb shell am force-stop $PKG
 adb shell am start -n $PKG/.MainActivity
@@ -82,6 +85,7 @@ wait_top 60 || echo "WARN: app not on top after 60s"
 sleep 3
 read W H <<< "$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')"
 note "screen ${W}x${H}; tapping WebView test bar"
+PID0=$(adb shell pidof $PKG | tr -d '\r')
 adb shell input tap $((W/2)) $((H/4))
 sleep 4; shot picker; top | tee $OUT/top.txt
 if grep -q "rentmanager" $OUT/top.txt; then echo "FAIL: picker did not open"; fail=1; fi
@@ -117,12 +121,29 @@ for pos in "20 20" "80 80" "80 20" "20 80" "50 90"; do
   sleep 4
   if top | grep -q photos; then note "preview opened, going back"; adb shell input keyevent KEYCODE_BACK; sleep 3; fi
 done
-sleep 4; shot after
+# 사진을 읽어 JS 로 넘기고 공유창이 뜨기까지 느린 에뮬레이터는 오래 걸린다: 고정 시간 대신 최대 60초까지 기다린다
+for i in $(seq 1 20); do top | grep -Eqi "chooser|resolver|intentresolver" && break; sleep 3; done
+shot after
 top | tee $OUT/top-final.txt
+# 다음 단계가 로그를 지우므로 실패 원인을 알 수 있게 여기서 남긴다
+adb logcat -d > $OUT/logcat-picker.txt
+echo "   app pid: before=$PID0 after=$(adb shell pidof $PKG | tr -d '\r')"
+grep -E "ActivityTaskManager|ActivityManager: (Kill|Process|Start proc)|lowmemorykiller|chromium|SecurityException" $OUT/logcat-picker.txt | grep -E "rentmanager|documentsui|lowmemory|chromium|Security" | tail -25 | cut -c1-240
+}
+for try in 1 2 3; do
+  pick_step
+  grep -Eqi "chooser|resolver|intentresolver" $OUT/top-final.txt && break
+  grep -qE "ActivityManager: Killing $PID0:$PKG/.*depends on provider" $OUT/logcat-picker.txt || break
+  grep -A2 "FATAL EXCEPTION" $OUT/logcat-picker.txt | grep -q "Process: $PKG" && { echo "FAIL: crash in picker step"; fail=1; break; }
+  echo "NOTE: system killed the app while the picker was open (try $try), running the step again"
+done
 if grep -Eqi "chooser|resolver|intentresolver" $OUT/top-final.txt; then echo "PASS: file delivered to WebView (JS called Android.share with test.png)"; else echo "FAIL: file not delivered"; fail=1; fi
 shot final
 
 note "2-2) 파일로 저장 (CREATE_DOCUMENT → 내용 쓰기 → window.__saved)"
+# 앞 단계가 연 공유 창은 앱을 강제 종료해도 남아 앱을 가릴 수 있다: 닫힌 것을 확인하고 넘어간다
+for i in $(seq 1 10); do top | grep -Eqi "chooser|resolver" || break; adb shell input keyevent KEYCODE_BACK; sleep 2; done
+top | grep -Eqi "chooser|resolver" && echo "WARN: share sheet still open"
 adb shell rm -f /sdcard/Download/ll-save-test.json
 adb shell am force-stop $PKG
 adb logcat -c
@@ -145,6 +166,27 @@ adb logcat -d > $OUT/logcat-save.txt
 adb shell cat /sdcard/Download/ll-save-test.json > $OUT/saved.json 2>&1
 if grep -q '"hello":"월세"' $OUT/saved.json && [ $saved = 1 ]; then echo "PASS: file saved with content"; else echo "FAIL: file save"; cat $OUT/saved.json; dump_texts; fail=1; fi
 
+note "2-3) 자동 백업 폴더 (OPEN_DOCUMENT_TREE → 파일 쓰기 → 지우기)"
+adb shell am force-stop $PKG
+adb shell rm -rf /sdcard/Download/llauto
+adb logcat -c
+adb shell am start -n $PKG/.MainActivity
+wait_top 60 || echo "WARN: app not on top after 60s"
+sleep 3
+adb shell input tap $((W/2)) $((H*65/100))
+sleep 6; shot folder-picker; ui; dump_texts
+# 다운로드 폴더 자체는 안드로이드가 막으므로 그 안에 새 폴더를 만들어 고른다
+if ! grep -qi "use this folder" $OUT/ui.xml || grep -qi "can.t use this folder" $OUT/ui.xml; then
+  tap_text "CREATE NEW FOLDER" || tap_text "Create new folder" || tap_text "New folder" || true
+  sleep 3; adb shell input text llauto; sleep 1; tap_text "OK" || true; sleep 4
+fi
+shot folder-ready
+tap_text "USE THIS FOLDER" || tap_text "Use this folder" || { echo "WARN: use button not found"; dump_texts; }
+sleep 3; tap_text "ALLOW" || tap_text "Allow" || { echo "WARN: allow button not found"; dump_texts; }
+for i in $(seq 1 20); do adb logcat -d | grep -q "LL-FOLDER:" && break; sleep 2; done
+adb logcat -d | grep -o "LL-FOLDER:.*" | head -2
+if adb logcat -d | grep -q "LL-FOLDER:wrote=true,deleted=true"; then echo "PASS: folder backup written, old file deleted"; else echo "FAIL: folder backup"; shot folder-fail; ui; dump_texts; fail=1; fi
+
 note "3) AI 비서 인텐트 (rentmanager://assistant) — 콜드 스타트 / 웜 스타트"
 # 데이터가 없는 앱이므로 "없는 호실" 안내 화면이 뜨면 인텐트→네이티브→JS 브릿지→처리→렌더 전체 경로가 동작한 것이다.
 mkcmd(){ python3 - "$1" "$2" <<'PY'
@@ -160,7 +202,7 @@ adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFA
 wait_text "찾을 수 없어요" 90; shot assistant-cold
 if grep -q "777" $OUT/ui.xml && grep -q "찾을 수 없어요" $OUT/ui.xml; then echo "PASS: cold-start assistant intent handled"; else echo "FAIL: cold-start assistant intent not handled"; top; dump_texts; fail=1; fi
 adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkcmd warm-2 888)" -p $PKG
-wait_text "888" 30; shot assistant-warm
+wait_text "888" 90; shot assistant-warm
 if grep -q "888" $OUT/ui.xml && ! grep -q "777" $OUT/ui.xml; then echo "PASS: warm-start assistant intent handled (replaced previous)"; else echo "FAIL: warm-start assistant intent not handled"; dump_texts; fail=1; fi
 # 같은 id 재전송은 무시되어야 한다 (재시작 시 재실행 방지)
 adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkcmd warm-2 999)" -p $PKG
@@ -172,6 +214,11 @@ sleep 3
 adb shell pidof $PKG >/dev/null || { echo "FAIL: app died on malformed intent"; fail=1; }
 adb logcat -d > $OUT/logcat-assistant.txt
 if grep -E "FATAL EXCEPTION|VerifyError" $OUT/logcat-assistant.txt; then echo "FAIL: crash during assistant intents"; fail=1; fi
+
+# 앱 아이콘 바로가기: 등록돼 있고, 누르면 납부 화면이 열린다
+if adb shell dumpsys shortcut | grep -A400 "$PKG" | grep -q "id=unpaid"; then echo "PASS: shortcuts registered"; else echo "FAIL: shortcuts not registered"; fail=1; fi
+adb shell am start -n $PKG/.MainActivity -a android.intent.action.VIEW -d "rentmanager://assistant?cmd=%7B%22shortcut%22%3A%22unpaid%22%7D"
+if wait_text "납부 내역" 90; then echo "PASS: shortcut opened payments"; else echo "FAIL: shortcut did not open payments"; dump_texts; fail=1; fi
 
 # 백그라운드 입력(rentmanager://assistant-bg): 투명 화면(AssistantActivity)이 떠서 처리하고 스스로 닫혀야 한다
 mkbg(){ python3 - "$1" <<'PY'
@@ -200,7 +247,7 @@ adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFA
 # 조회가 처리되면 앱 안에 "비서에 전달했어요" 안내가 잠깐 뜬다 (replyAssistant 브릿지 호출 → 비서 앱이 없으면 조용히 무시)
 if wait_text "비서에 전달했어요" 90; then echo "PASS: cold-start query handled (reply sent to bridge)"; else echo "FAIL: cold-start query not handled"; top; dump_texts; fail=1; fi
 adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkq query-warm-2 rooms)" -p $PKG
-if wait_text "비서에 전달했어요" 30; then echo "PASS: warm-start query handled"; else echo "FAIL: warm-start query not handled"; dump_texts; fail=1; fi
+if wait_text "비서에 전달했어요" 90; then echo "PASS: warm-start query handled"; else echo "FAIL: warm-start query not handled"; dump_texts; fail=1; fi
 adb shell pidof $PKG >/dev/null || { echo "FAIL: app died on query"; fail=1; }
 adb logcat -d > $OUT/logcat-query.txt
 if grep -E "FATAL EXCEPTION|VerifyError|NoSuchMethodError" $OUT/logcat-query.txt; then echo "FAIL: crash during query"; fail=1; fi
