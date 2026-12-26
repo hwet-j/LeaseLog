@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.17.0';
+var APP_VERSION = '1.18.0';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -489,7 +489,7 @@ function notesCard(kind,id,notes,title,hint){
 function viewRoom(r){
   var c=activeOf(r.id), p=byId(db.props,r.propId), h='';
   h+='<div class="card"><div class="sub">'+esc(p?p.name:'')+(p&&p.addr?' · '+esc(p.addr):'')+'</div><div class="big2">'+esc(r.name)+'</div>'+(r.kind?'<div class="sub">'+esc(r.kind)+'</div>':'')+(p&&p.account?kv('입금 계좌',esc(p.account)):'')+'</div>';
-  if(c){ h+=contractCard(c,'cur')+payListCard(c); }
+  if(c){ h+=contractCard(c,'cur')+payListCard(c)+docsCard(c); }
   else h+='<div class="card"><div class="h">공실 <span class="chip c-vac">입주자 없음</span></div><div class="sub">입주 계약을 등록하면 월세 납부 내역을 관리할 수 있어요.</div><div class="btns"><button class="btn" data-act="newContract" data-room="'+r.id+'">입주 계약 등록</button></div></div>';
   h+=notesCard('room',r.id,r.notes,'호실 특이사항','세입자가 바뀌어도 이 호실에 계속 남는 기록이에요. (호실 상태, 주의할 점 등)');
   h+=repairsCard(r.id);
@@ -501,7 +501,7 @@ function viewRoom(r){
   return h;
 }
 function viewContract(c){
-  return contractCard(c,'')+filesCard(c)+payListCard(c);
+  return contractCard(c,'')+docsCard(c)+filesCard(c)+payListCard(c);
 }
 function filesCard(c){
   var fl=db.files.filter(function(f){return f.ownerId===c.id;});
@@ -509,6 +509,51 @@ function filesCard(c){
     (fl.length? '<div class="thumbs">'+fl.map(function(f){ return '<div class="thumb" data-act="viewFile" data-id="'+f.id+'"><img data-fid="'+f.id+'" alt=""><span>'+esc(f.kind)+'</span></div>'; }).join('')+'</div>' : '<div class="sub" style="margin:6px 0">아직 첨부한 사진이 없어요.</div>')+
     '<div class="btns"><button class="btn sm line" data-act="addFile" data-c="'+c.id+'" data-k="계약서">계약서</button><button class="btn sm line" data-act="addFile" data-c="'+c.id+'" data-k="영수증">영수증</button><button class="btn sm line" data-act="addFile" data-c="'+c.id+'" data-k="기타">기타</button></div>'+
     '<div class="sub" style="margin-top:6px">위 버튼으로 사진을 골라 추가해요. 이 휴대폰에만 저장돼요. 백업은 「파일로 저장」에만 사진이 담겨요.</div></div>';
+}
+
+/* ───────── 계약서 (기록용) ─────────
+ * 작성한 시점의 계약 내용을 contracts.docs[] 에 그대로 남긴다. 나중에 계약을 고쳐도 이미 만든 계약서는 바뀌지 않는다. 서명이 없어 법적 계약서를 대신하지 않는다. */
+function makeDoc(c,v){
+  var t=byId(db.tenants,c.tenantId)||{}, r=byId(db.rooms,c.roomId)||{}, p=byId(db.props,r.propId)||{}, m=c.status==='active'?curTerms(c):lastTerms(c), bal=balanceOf(c);
+  var later=c.status==='active'? (c.changes||[]).filter(function(x){return x.from>today().slice(0,7);}).sort(function(a,b){return a.from<b.from?-1:1;}).map(function(x){return x.from.slice(0,4)+'년 '+periodLabel(c,x.from)+'부터 월세 '+won(x.rent)+(n0(x.fee)?', 관리비 '+won(x.fee):'');}).join(' / ') : '';
+  var rows=[['소재지',[p.addr,p.name,r.name].filter(Boolean).join(' ')],['구조',r.kind||''],['임대인',v.landlord||''],['임차인',t.name||''],['연락처',t.phone||''],['실거주자',t.resident||''],
+    ['계약 기간',kd(c.start)+' ~ '+kd(c.end)],['보증금',won(c.deposit)],['계약금',n0(c.downPay)? won(c.downPay)+(c.downPaidOn?' ('+kd(c.downPaidOn)+' 입금)':'') : ''],['잔금',bal? won(bal)+(c.balPaidOn?' ('+kd(c.balPaidOn)+' 입금)':' (미입금)') : ''],
+    ['월세',won(m.rent)],['관리비',n0(m.fee)? won(m.fee) : ''],['변경 예정',later],['납부일','매월 '+c.payDay+'일 (한 달 사용 후 납부)'],['입금 계좌',p.account||''],['중개사무소',[c.agency,c.agencyTel].filter(Boolean).join(' ')]].filter(function(x){return x[1];});
+  var d={id:uid(),on:v.on,landlord:v.landlord||'',terms:v.terms||'',rows:rows};
+  if(v.landlord) db.meta.landlord=v.landlord;
+  (c.docs||(c.docs=[])).push(d); return d;
+}
+var DOC_NOTE='기록용으로 만든 문서예요. 서명이 없어 정식 임대차계약서를 대신하지 않아요.';
+function docText(d){ return '[임대차 계약 내용 (기록용)]\n작성일: '+kd(d.on)+'\n\n'+d.rows.map(function(x){return x[0]+': '+x[1];}).join('\n')+(d.terms?'\n\n특약사항\n'+d.terms:'')+'\n\n'+DOC_NOTE; }
+function docHtml(d){
+  return '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>임대차 계약 내용 (기록용)</title><style>body{font-family:sans-serif;max-width:720px;margin:24px auto;padding:0 16px;color:#111;line-height:1.6}h1{font-size:22px;text-align:center}table{width:100%;border-collapse:collapse}td{border:1px solid #888;padding:8px 10px;vertical-align:top}td:first-child{width:110px;background:#f3f3f3;font-weight:700}.n{color:#666;font-size:13px}</style></head><body><h1>임대차 계약 내용 (기록용)</h1><table>'+
+    d.rows.map(function(x){return '<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>';}).join('')+(d.terms?'<tr><td>특약사항</td><td>'+nl(d.terms)+'</td></tr>':'')+'</table><p>작성일: '+kd(d.on)+'</p><p class="n">'+DOC_NOTE+'</p></body></html>';
+}
+function docsCard(c){
+  var l=(c.docs||[]).slice().reverse();
+  return '<div class="card"><div class="h">계약서 <span class="sub">기록용</span></div>'+(l.length? l.map(function(d){ return '<div class="row tap" data-act="viewDoc" data-c="'+c.id+'" data-id="'+d.id+'"><div class="grow"><b>'+kd(d.on)+' 작성</b><div class="sub">'+esc(d.landlord? '임대인 '+d.landlord : '임대인 이름 없음')+'</div></div><span class="sub">›</span></div>'; }).join('') : '<div class="sub" style="margin:6px 0">계약 내용으로 계약서를 만들어 보관할 수 있어요.</div>')+
+    '<div class="btns"><button class="btn sm line" data-act="newDoc" data-c="'+c.id+'">계약서 작성</button></div></div>';
+}
+function docForm(c){
+  openForm({title:'계약서 작성 (기록용)',sub:'호실·세입자·금액·기간은 지금 계약 내용으로 채워져요.',values:{on:today(),landlord:db.meta.landlord||'',terms:c.memo||''},fields:[
+    {k:'on',l:'작성일',type:'date',req:1},{k:'landlord',l:'임대인 이름'},{k:'terms',l:'특약사항',type:'textarea',ph:'예: 반려동물 금지, 퇴실 시 청소비 부담'}],saveLabel:'작성',
+    onSave:function(v){ var d=makeDoc(c,v); save(); render(); toast('계약서를 만들었어요'); setTimeout(function(){ viewDoc(c,d); },0); }});
+}
+var savingDoc=false;
+function viewDoc(c,d){
+  openSheet('<h3>임대차 계약 내용 <span class="sub">기록용</span></h3>'+d.rows.map(function(x){return kv(esc(x[0]),esc(x[1]));}).join('')+(d.terms?kv('특약사항',nl(d.terms)):'')+kv('작성일',kd(d.on))+'<div class="sub" style="margin-top:8px">'+DOC_NOTE+'</div>'+
+    '<div class="btns"><button class="btn dng" data-f="del">삭제</button><button class="btn ghost" data-f="share">공유</button><button class="btn" data-f="file">파일로 저장</button></div><div class="btns"><button class="btn ghost" style="flex:1" data-f="close">닫기</button></div>',function(sh){
+    sh.addEventListener('click',function(e){ var a=e.target.getAttribute&&e.target.getAttribute('data-f');
+      if(a==='close') closeSheet();
+      else if(a==='share'){ if(A&&A.share) A.share(docText(d)); else { copyText(docText(d)); toast('브라우저에서는 복사만 돼요'); } }
+      else if(a==='file'){
+        var name=('계약서-'+(byId(db.rooms,c.roomId)||{}).name+'-'+d.on+'.html').replace(/[\\/:*?"<>|]/g,'_');
+        if(A&&A.saveFile){ savingDoc=true; if(!A.saveFile(name,docHtml(d))){ savingDoc=false; toast('저장 화면을 열지 못했어요'); } return; }
+        var l=document.createElement('a'); l.href=window.URL.createObjectURL(new Blob([docHtml(d)],{type:'text/html'})); l.download=name; l.click();
+      }
+      else if(a==='del') confirmBox('이 계약서를 삭제할까요?','삭제',function(){ closeSheet(); c.docs=(c.docs||[]).filter(function(x){return x.id!==d.id;}); save(); render(); toast('삭제했어요'); });
+    });
+  });
 }
 
 /* ───────── 세입자 ───────── */
@@ -822,7 +867,7 @@ function viewExport(){
 }
 function backupJson(){ return JSON.stringify({app:'rentapp',version:1,exported:new Date().toISOString(),data:db}); }
 function markBackup(){ db.meta.lastBackup=new Date().toISOString(); save(); render(); }
-window.__saved=function(r){ if(r==='ok'){ markBackup(); toast('백업 파일을 저장했어요'); } else if(r==='fail') toast('파일 저장에 실패했어요. 저장 위치를 바꿔 다시 해 주세요',4000); };
+window.__saved=function(r){ if(savingDoc){ savingDoc=false; if(r!=='cancel') toast(r==='ok'?'계약서 파일을 저장했어요':'파일 저장에 실패했어요. 저장 위치를 바꿔 다시 해 주세요',4000); return; } if(r==='ok'){ markBackup(); toast('백업 파일을 저장했어요'); } else if(r==='fail') toast('파일 저장에 실패했어요. 저장 위치를 바꿔 다시 해 주세요',4000); };
 /* 첨부 사진 본문(IndexedDB)까지 담은 백업 글 */
 function fullBackup(){
   var images={}, missing=0;
@@ -1191,6 +1236,8 @@ var acts={
   },
   exCopy:function(d){ var t=tsv(EXPORTS[d.k][2]()); if(copyText(t)) toast('복사했어요. 엑셀·시트에 붙여넣으세요'); else toast('복사에 실패했어요'); },
   exShare:function(d){ var t=tsv(EXPORTS[d.k][2]()); if(A&&A.share) A.share(t); else { copyText(t); toast('브라우저에서는 복사만 돼요'); } },
+  newDoc:function(d){ docForm(byId(db.contracts,d.c)); },
+  viewDoc:function(d){ var c=byId(db.contracts,d.c), x=c&&byId(c.docs||[],d.id); if(x) viewDoc(c,x); },
   addFile:function(d){
     var inp=document.createElement('input'); inp.type='file'; inp.accept='image/*'; inp.style.display='none'; document.body.appendChild(inp);
     inp.addEventListener('change',function(){
@@ -1247,7 +1294,7 @@ document.addEventListener('click',function(e){
 
 /* ───────── AI 비서 연동 ─────────
  * 비서 앱이 rentmanager://assistant?cmd=<JSON> 으로 요청을 보내면, 값이 채워진 기존 폼을 열어 준다.
- * - 기본은 자동 저장 없음(폼의 저장 버튼). 단 record_payment·register_repair 는 auto:true 이면 폼 없이 바로 저장하고 결과를 qSend 로 돌려준다.
+ * - 기본은 자동 저장 없음(폼의 저장 버튼). 단 record_payment·register_repair 와 '비서 직접 저장'의 작업은 auto:true 이면 폼 없이 바로 저장하고 결과를 qSend 로 돌려준다.
  * - 폼/화면 열기 요청은 데이터를 돌려주지 않는다. 읽기는 op:'query' 만 (아래 '비서 조회').
  * - 요청 형식: {v:1, id, ts, op:'record_payment'|'register_tenant'|'register_repair'|'show'|'query', ...}  (id 중복·10분 경과 요청은 무시)
  */
@@ -1320,6 +1367,169 @@ function aRepair(c,id){
   }
   repairForm(null,pre);
 }
+/* ───────── 비서 직접 저장 (auto:true 필수, v1.18.0~) ─────────
+ * op: move_in · move_out · edit_contract · change_terms · renew · reopen · tenant_info · add_room · repair_status · delete_payment · contract_doc
+ * 화면의 폼과 같은 규칙으로 검사하고, 저장에 실패하면 바꾸기 전으로 되돌린다.
+ * 결과에는 이름·호실·날짜·금액만 넣는다. 연락처·보호자·계좌·메모·특약은 받기만 하고 돌려주지 않는다. */
+function AErr(m){ this.amsg=m; }
+function bad(m){ throw new AErr(m); }
+function has(c,k){ return c[k]!=null&&c[k]!==''; }
+function nDate(c,k,l){ if(!has(c,k)) return ''; var d=aDate(c[k]); if(!d) bad(l+' 날짜가 올바르지 않아요. (YYYY-MM-DD)'); return d; }
+function nMoney(c,k,l){ if(!has(c,k)) return null; var m=aMoney(c[k]); if(m<0) bad(l+' 금액이 올바르지 않아요.'); return m; }
+function nDay(c){ if(!has(c,'payDay')) return null; var d=Number(c.payDay); if(!(Number.isInteger(d)&&d>=1&&d<=31)) bad('납부일은 1~31 사이여야 해요.'); return d; }
+function nBool(c,k){ return typeof c[k]==='boolean'? c[k] : null; }
+function nRoom(c){ var rm=findRoom(aStr(c.room,30),aStr(c.building,40)); if(rm.err) bad(rm.err); return rm.room; }
+function tName(c){ return (byId(db.tenants,c.tenantId)||{}).name||''; }
+/** 호실이나 세입자 이름으로 계약 하나를 고른다. status 에 맞는 것만 보고, 끝난 계약은 가장 최근 것을 고른다 */
+function nLease(c,status){
+  var room=has(c,'room')? nRoom(c) : null, nm=normName(aStr(c.tenant,40));
+  if(!room&&!nm) bad('호실이나 세입자 이름을 알려 주세요.');
+  var l=db.contracts.filter(function(x){ return status.indexOf(x.status)>=0 && (!room||x.roomId===room.id) && (!nm||normName(tName(x))===nm); });
+  var who=(room? roomName(room.id) : '')+(nm? (room?' ':'')+aStr(c.tenant,40)+' 님' : '');
+  if(!l.length) bad(who+(status.indexOf('active')>=0? '의 입주 중인 계약이 없어요.' : '의 끝난 계약이 없어요.'));
+  if(!room){ var rs={}; l.forEach(function(x){ rs[x.roomId]=1; }); if(Object.keys(rs).length>1) bad(who+'의 계약이 여러 호실에 있어요. 호실을 알려 주세요.\n'+Object.keys(rs).map(roomName).join(', ')); }
+  return l.sort(function(a,b){ return (a.endedOn||a.start)<(b.endedOn||b.start)?1:-1; })[0];
+}
+function leaseOut(c){
+  var t=c.status==='active'? curTerms(c) : lastTerms(c), o={room:roomName(c.roomId),tenant:tName(c),status:c.status,start:c.start,end:c.end,payDay:Number(c.payDay)||null,deposit:n0(c.deposit),rent:t.rent,fee:t.fee};
+  if(c.status!=='active'){ o.endedOn=c.endedOn; if(c.status==='ended') o.depositReturned=!!c.depositReturned; }
+  if(balanceOf(c)){ o.balance=balanceOf(c); o.balancePaidOn=c.balPaidOn||null; }
+  return o;
+}
+/** 계약 기간·납부일이 바뀌어 청구 기간 밖으로 밀려난 입금 수 */
+function strayPays(c){ var ms=allMonths(c); return db.payments.filter(function(p){ return p.contractId===c.id && ms.indexOf(p.ym)<0; }).length; }
+function unpaidOf(c){ var s=0; allMonths(c).forEach(function(ym){ var m=mstat(c,ym); if(m.days>0) s+=m.remain; }); return s; }
+function newTenant(c,name){
+  var phone=fmtPhone(aStr(c.phone,20));
+  var same=db.tenants.filter(function(t){ return normName(t.name)===normName(name) && (!digits(phone)||digits(t.phone)===digits(phone)); });
+  if(same.length>1&&!phone) bad('이름이 같은 세입자가 여러 명이에요. 전화번호를 함께 알려 주세요.');
+  if(same.length) return {t:same[0],old:true};
+  var t={id:uid(),name:name,phone:phone,guardian:aStr(c.guardian,40),guardianPhone:fmtPhone(aStr(c.guardianPhone,20)),notes:[]};
+  db.tenants.push(t); return {t:t,old:false};
+}
+var REPAIR_SET=['req','sched','done','cancel'];
+var AOPS={
+  move_in:function(c){
+    var name=aStr(c.name,40); if(!name) bad('세입자 이름이 필요해요.');
+    if(!has(c,'room')){ var only=newTenant(c,name); return {tenant:only.t.name,existingTenant:only.old,contract:false}; }
+    var room=nRoom(c), rent=nMoney(c,'rent','월세'); if(rent==null) bad('월세 금액이 필요해요.');
+    var start=nDate(c,'start','입주')||today(), end=nDate(c,'end','만기')||yearLater(start); if(end<start) bad('만기일이 입주일보다 빨라요.');
+    var cur=activeOf(room.id);
+    if(cur){
+      if(normName(tName(cur))===normName(name)&&cur.start===start) return Object.assign(leaseOut(cur),{duplicate:true});
+      bad(roomName(room.id)+'에는 '+tName(cur)+' 님의 계약이 있어요. 먼저 퇴실 처리해 주세요.');
+    }
+    var over=db.contracts.filter(function(x){ return x.roomId===room.id && x.endedOn && x.start<=start && start<x.endedOn; })[0];
+    if(over) bad('입주일이 이전 세입자의 퇴실일('+over.endedOn+')보다 빨라요.');
+    var dep=nMoney(c,'deposit','보증금')||0, down=nMoney(c,'downPay','계약금')||0; if(down>dep) bad('계약금이 보증금보다 커요.');
+    var pday=nDay(c)||pd(start).getDate(), nt=newTenant(c,name);
+    var n={id:uid(),roomId:room.id,status:'active',endedOn:null,depositReturned:false,tenantId:nt.t.id,deposit:dep,downPay:down,downPaidOn:nDate(c,'downPaidOn','계약금 입금'),balPaidOn:nDate(c,'balPaidOn','잔금 입금'),rent:rent,fee:nMoney(c,'fee','관리비')||0,start:start,end:end,payDay:pday,agency:'',agencyTel:'',memo:aStr(c.memo,500)};
+    db.contracts.push(n);
+    return Object.assign(leaseOut(n),{contract:true,existingTenant:nt.old});
+  },
+  move_out:function(c){
+    var x=nLease(c,['active']), d=nDate(c,'endedOn','퇴실')||today(); if(d<x.start) bad('퇴실일이 입주일('+x.start+')보다 빨라요.');
+    x.status='ended'; x.endedOn=d; x.depositReturned=nBool(c,'depositReturned')===true;
+    var o=leaseOut(x), s=strayPays(x); o.unpaid=unpaidOf(x); if(s) o.paymentsAfterMoveOut=s;
+    /* 마지막 기간은 며칠만 살았어도 한 달치로 청구된다: 비서가 알려 줄 수 있게 따로 보낸다 */
+    var ms=allMonths(x), lm=ms[ms.length-1]; if(lm){ var l=mstat(x,lm); o.lastPeriod={period:periodLabel(x,lm),billed:l.due,remaining:l.remain}; } return o;
+  },
+  reopen:function(c){
+    var x=nLease(c,['ended']); if(activeOf(x.roomId)) bad(roomName(x.roomId)+'에 이미 입주 중인 계약이 있어요.');
+    x.status='active'; x.endedOn=null; x.depositReturned=false; return leaseOut(x);
+  },
+  edit_contract:function(c){
+    var past=has(c,'endedOn')||nBool(c,'depositReturned')!=null, x=nLease(c,past?['ended']:['active']), was=strayPays(x), ch=[];
+    [['start','입주'],['end','만기'],['endedOn','퇴실'],['downPaidOn','계약금 입금'],['balPaidOn','잔금 입금']].forEach(function(f){ var v=nDate(c,f[0],f[1]); if(v){ x[f[0]]=v; ch.push(f[0]); } });
+    [['deposit','보증금'],['downPay','계약금']].forEach(function(f){ var v=nMoney(c,f[0],f[1]); if(v!=null){ x[f[0]]=v; ch.push(f[0]); } });
+    var dd=nDay(c); if(dd){ x.payDay=dd; ch.push('payDay'); }
+    var b=nBool(c,'depositReturned'); if(b!=null){ x.depositReturned=b; ch.push('depositReturned'); }
+    if(!ch.length) bad('바꿀 내용이 없어요.');
+    if(x.end<x.start) bad('만기일이 입주일보다 빨라요.');
+    if(x.endedOn&&x.endedOn<x.start) bad('퇴실일이 입주일보다 빨라요.');
+    if(n0(x.downPay)>n0(x.deposit)) bad('계약금이 보증금보다 커요.');
+    if(strayPays(x)>was) bad('이렇게 바꾸면 이미 기록한 입금이 계약 기간 밖으로 밀려나요. LeaseLog 에서 입금 내역을 먼저 확인해 주세요.');
+    return Object.assign(leaseOut(x),{changed:ch});
+  },
+  change_terms:function(c){
+    var x=nLease(c,['active']), rent=nMoney(c,'rent','월세'), fee=nMoney(c,'fee','관리비'); if(rent==null&&fee==null) bad('새 월세나 관리비가 필요해요.');
+    var ms=allMonths(x), cur=today().slice(0,7), from=has(c,'from')? aYm(c.from) : (ms.filter(function(m){return m>=cur;})[0]||ms[ms.length-1]);
+    if(!from||ms.indexOf(from)<0) bad('적용할 달이 이 계약의 청구 기간이 아니에요.');
+    var t=termsAt(x,from), nx={from:from,rent:rent==null?t.rent:rent,fee:fee==null?t.fee:fee};
+    x.changes=(x.changes||[]).filter(function(y){return y.from!==from;}).concat([nx]);
+    return {room:roomName(x.roomId),tenant:tName(x),fromPeriod:periodLabel(x,from),firstDue:dueOf(x,from),rent:nx.rent,fee:nx.fee,before:t};
+  },
+  renew:function(c){
+    var x=nLease(c,['active']), ns=nDate(c,'start','새 계약 시작');
+    /* 응답이 늦어 같은 갱신을 다시 보낸 경우: 이미 만든 새 계약을 또 갱신하지 않는다 */
+    var prev=db.contracts.some(function(y){ return y.status==='renewed'&&y.roomId===x.roomId&&y.tenantId===x.tenantId&&y.endedOn===addD(x.start,-1); });
+    if(prev&&(ns? ns===x.start : diff(today(),x.end)>180)) return Object.assign(leaseOut(x),{duplicate:true});
+    var start=ns||addD(x.end,1), end=nDate(c,'end','새 만기')||yearLater(start), t=lastTerms(x);
+    if(end<start) bad('만기일이 시작일보다 빨라요.'); if(start<=x.start) bad('새 계약은 기존 계약일보다 뒤여야 해요.');
+    var dep=nMoney(c,'deposit','보증금'), rent=nMoney(c,'rent','월세'), fee=nMoney(c,'fee','관리비'), was=strayPays(x);
+    x.status='renewed'; x.endedOn=start<=x.end? addD(start,-1) : x.end;
+    if(strayPays(x)>was) bad('새 계약 시작일 뒤로 이미 기록한 입금이 있어요. LeaseLog 에서 확인해 주세요.');
+    var n={id:uid(),roomId:x.roomId,tenantId:x.tenantId,status:'active',endedOn:null,depositReturned:false,deposit:dep==null?x.deposit:dep,rent:rent==null?t.rent:rent,fee:fee==null?t.fee:fee,start:start,end:end,payDay:x.payDay,agency:x.agency,agencyTel:x.agencyTel,memo:x.memo};
+    db.contracts.push(n); return leaseOut(n);
+  },
+  tenant_info:function(c){
+    var room=has(c,'room')? nRoom(c) : null, nm=normName(aStr(c.tenant,40)), t, ch=[];
+    if(room&&!nm){ var a=activeOf(room.id); if(!a) bad(roomName(room.id)+'에 입주 중인 세입자가 없어요.'); t=byId(db.tenants,a.tenantId); }
+    else { var l=db.tenants.filter(function(x){ return nm&&normName(x.name)===nm && (!room||db.contracts.some(function(k){return k.tenantId===x.id&&k.roomId===room.id;})); });
+      if(l.length>1) bad('이름이 같은 세입자가 여러 명이에요. 호실을 함께 알려 주세요.'); t=l[0]; }
+    if(!t) bad('세입자를 찾을 수 없어요. 이름이나 호실을 확인해 주세요.');
+    [['newName','name',40],['phone','phone',20],['guardian','guardian',40],['guardianPhone','guardianPhone',20]].forEach(function(f){ var v=aStr(c[f[0]],f[2]); if(v){ t[f[1]]=/hone$/.test(f[1])? fmtPhone(v) : v; ch.push(f[1]); } });
+    var note=aStr(c.note,500); if(note){ if(!t.notes) t.notes=[]; if(!t.notes.some(function(n){return n.date===today()&&n.text===note;})) t.notes.push({id:uid(),date:today(),text:note}); ch.push('note'); }
+    if(!ch.length) bad('바꿀 내용이 없어요.');
+    return {tenant:t.name,changed:ch};
+  },
+  add_room:function(c){
+    var name=aStr(c.room,30); if(!name) bad('호실 이름이 필요해요.');
+    var b=aStr(c.building,40), p=b? db.props.filter(function(x){return normName(x.name)===normName(b);})[0] : db.props.length===1? db.props[0] : null, made=false;
+    if(!p){
+      if(!b&&db.props.length) bad('어느 건물인지 알려 주세요.\n등록된 건물: '+db.props.map(function(x){return x.name;}).join(', '));
+      if(b&&db.props.length&&c.newBuilding!==true) bad('"'+b+'" 건물이 없어요. 새 건물이면 새 건물로 추가해 달라고 말해 주세요.\n등록된 건물: '+db.props.map(function(x){return x.name;}).join(', '));
+      p={id:uid(),name:b||'내 건물',addr:'',account:'',memo:''}; db.props.push(p); made=true;
+    }
+    if(db.rooms.some(function(r){return r.propId===p.id&&normRoom(r.name)===normRoom(name);})) bad(p.name+'에 "'+name+'" 호실이 이미 있어요.');
+    db.rooms.push({id:uid(),propId:p.id,name:name,kind:aStr(c.kind,40),notes:[]});
+    return {building:p.name,room:name,newBuilding:made};
+  },
+  repair_status:function(c){
+    var room=has(c,'room')? nRoom(c) : null, b=normName(aStr(c.building,40)), q=normName(aStr(c.title,60)), s=aStr(c.status,10);
+    if(REPAIR_SET.indexOf(s)<0) bad('수리 상태가 올바르지 않아요.');
+    var l=RP().filter(function(r){ var p=repairProp(r); return (room? r.roomId===room.id : !b||(p&&normName(p.name)===b)) && (!q||normName(r.title).indexOf(q)>=0||q.indexOf(normName(r.title))>=0) && (s==='req'? !repairOpen(r) : repairOpen(r)); });
+    if(!l.length) bad(s==='req'? '다시 열 수리 기록을 찾지 못했어요.' : '처리 중인 수리 기록을 찾지 못했어요.');
+    if(l.length>1) bad('수리 기록이 여러 건이에요. 무엇인지 알려 주세요.\n'+l.slice(0,8).map(function(r){return repairLoc(r)+' '+r.title;}).join(', '));
+    var r=l[0], on=nDate(c,'date','수리'), cost=nMoney(c,'cost','수리비'), payer=aStr(c.payer,10);
+    if(payer&&!RPAYER[payer]) bad('비용 부담이 올바르지 않아요.');
+    if(s==='sched'&&!on) bad('수리 예정일이 필요해요.');
+    r.status=s; if(s==='sched') r.schedOn=on; r.doneOn=s==='done'? (on||today()) : ''; if(cost!=null) r.cost=cost; if(payer) r.payer=payer;
+    return {location:repairLoc(r),title:r.title,status:s,date:s==='sched'? r.schedOn : r.doneOn,cost:n0(r.cost),payer:r.payer||'none'};
+  },
+  delete_payment:function(c){
+    var room=nRoom(c), on=nDate(c,'paidOn','입금'), amt=nMoney(c,'amount','입금'), ym=has(c,'period')? aYm(c.period)||bad('월분 형식이 올바르지 않아요. (YYYY-MM)') : '';
+    if(!on&&amt==null&&!ym) bad('지울 입금의 날짜나 금액을 알려 주세요.');
+    var l=db.payments.filter(function(p){ var k=byId(db.contracts,p.contractId); return k&&k.roomId===room.id && (!on||p.paidOn===on) && (amt==null||n0(p.amount)===amt) && (!ym||p.ym===ym); });
+    if(!l.length) bad('조건에 맞는 입금 기록이 없어요.');
+    if(l.length>1) bad('조건에 맞는 입금이 여러 건이에요. 날짜와 금액을 함께 알려 주세요.\n'+l.slice(0,8).map(function(p){return p.paidOn+' '+won(p.amount);}).join(', '));
+    var p=l[0], k=byId(db.contracts,p.contractId); db.payments=db.payments.filter(function(x){return x!==p;}); payIdx=null;
+    return {room:roomName(room.id),tenant:tName(k),period:periodLabel(k,p.ym),paidOn:p.paidOn,amount:n0(p.amount),remaining:mstat(k,p.ym).remain};
+  },
+  contract_doc:function(c){
+    var x=nLease(c,['active']), d=makeDoc(x,{on:nDate(c,'date','작성')||today(),landlord:aStr(c.landlord,40)||db.meta.landlord||'',terms:aStr(c.terms,2000)||x.memo||''});
+    return Object.assign(leaseOut(x),{docDate:d.on,landlordMissing:!d.landlord,hasTerms:!!d.terms});
+  }
+};
+function aDirect(c,id){
+  if(c.auto!==true) return infoBox('비서 요청을 처리할 수 없어요','저장 방식이 지정되지 않은 요청이에요.');
+  var before=JSON.stringify(db), data;
+  function undo(){ adopt(JSON.parse(before)); payIdx=null; }
+  try{ data=AOPS[c.op](c); }catch(e){ undo(); return qSend(id,{ok:false,error:e instanceof AErr? e.amsg : '저장하는 중 오류가 났어요. 바뀐 것은 없어요.'}); }
+  if(!save()){ undo(); return qSend(id,{ok:false,error:NOSAVE}); }
+  render(); qSend(id,{ok:true,what:c.op,data:data});
+}
+
 var SHOW_TABS=['home','rooms','tenants'];
 /** 화면 열기: 데이터를 바꾸지 않는 조회용 요청 (월 수입, 납부 내역 등). 열어 주기만 하고 비서에게 값을 돌려주지 않는다. */
 function aShow(c){
@@ -1518,6 +1728,7 @@ window.__assistant=function(c){
     if(c.op==='record_payment') aPayment(c,id);
     else if(c.op==='register_tenant') aTenant(c);
     else if(c.op==='register_repair') aRepair(c,id);
+    else if(Object.prototype.hasOwnProperty.call(AOPS,c.op)) aDirect(c,id);
     else if(c.op==='show') aShow(c);
     else infoBox('비서 요청을 처리할 수 없어요','지원하지 않는 작업이에요: '+aStr(String(c.op),30));
   }catch(e){ infoBox('비서 요청 처리 중 오류',String(e&&e.message||e)); }
