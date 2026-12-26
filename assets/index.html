@@ -526,8 +526,8 @@ function makeDoc(c,v){
 var DOC_NOTE='기록용으로 만든 문서예요. 서명이 없어 정식 임대차계약서를 대신하지 않아요.';
 function docText(d){ return '[임대차 계약 내용 (기록용)]\n작성일: '+kd(d.on)+'\n\n'+d.rows.map(function(x){return x[0]+': '+x[1];}).join('\n')+(d.terms?'\n\n특약사항\n'+d.terms:'')+'\n\n'+DOC_NOTE; }
 function docHtml(d){
-  return '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>임대차 계약 내용 (기록용)</title><style>body{font-family:sans-serif;max-width:720px;margin:24px auto;padding:0 16px;color:#111;line-height:1.6}h1{font-size:22px;text-align:center}table{width:100%;border-collapse:collapse}td{border:1px solid #888;padding:8px 10px;vertical-align:top}td:first-child{width:110px;background:#f3f3f3;font-weight:700}.n{color:#666;font-size:13px}</style></head><body><h1>임대차 계약 내용 (기록용)</h1><table>'+
-    d.rows.map(function(x){return '<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>';}).join('')+(d.terms?'<tr><td>특약사항</td><td>'+nl(d.terms)+'</td></tr>':'')+'</table><p>작성일: '+kd(d.on)+'</p><p class="n">'+DOC_NOTE+'</p></body></html>';
+  return '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>임대차 계약 내용 (기록용)</title><style>body{font-family:sans-serif;max-width:720px;margin:24px auto;padding:0 16px;color:#111;line-height:1.6}h1{font-size:22px;text-align:center}table{width:100%;border-collapse:collapse}td{border:1px solid #888;padding:8px 10px;vertical-align:top}td:first-child{width:110px;background:#f3f3f3;font-weight:700}.n{color:#666;font-size:13px}<\/style><\/head><body><h1>임대차 계약 내용 (기록용)</h1><table>'+
+    d.rows.map(function(x){return '<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>';}).join('')+(d.terms?'<tr><td>특약사항</td><td>'+nl(d.terms)+'</td></tr>':'')+'</table><p>작성일: '+kd(d.on)+'</p><p class="n">'+DOC_NOTE+'<\/p><\/body><\/html>'; /* </ 를 그대로 쓰면 페이지 끝으로 오인될 수 있다 */
 }
 function docsCard(c){
   var l=(c.docs||[]).slice().reverse();

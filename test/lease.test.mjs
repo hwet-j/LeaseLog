@@ -168,7 +168,7 @@ test('계약서: 비서가 만들면 그때 내용이 남고, 화면에서 보�
   const [shared, files] = await page.evaluate(() => [window.__shared, window.__files]);
   assert.match(shared[0], /임차인: 김민수/);
   assert.equal(files[0][0], '계약서-101-2026-06-15.html');
-  assert.match(files[0][1], /^<!DOCTYPE html>/); assert.doesNotMatch(files[0][1], /<b>금연/);
+  assert.match(files[0][1], /^<!DOCTYPE html>.*<\/style><\/head><body>.*<\/body><\/html>$/s); assert.doesNotMatch(files[0][1], /<b>금연/);
   await page.evaluate(() => window.__saved('ok'));
   assert.equal((await db()).meta.lastBackup, null, '계약서 저장은 백업으로 치지 않는다');
   await page.locator('.sheet [data-f=del]').click();
