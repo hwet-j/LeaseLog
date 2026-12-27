@@ -24,7 +24,7 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 - payments: (contractId, ym 'YYYY-MM', paidOn, amount, memo) — 월별 여러 건(부분 납부) 가능
 - **후불·입주일 기준 (meta.schema=2)**: 청구키 `ym` = 사용기간이 시작되는 달. 기간 = `dayIn(c,ym)` ~ 다음 달 납부일 전날(`periodLabel`), 납부일 = 다음 달 납부일(`dueOf`; 퇴실 계약의 마지막 기간은 퇴실일로 당김). 납부일(payDay)은 기본값이 입주일의 날짜. `allMonths()`가 기간을 만들고 상태는 저장하지 않고 `mstat()`으로 계산(완납/일부/미납/예정). 홈·납부 탭의 '이번 달'은 납부일이 속한 달 기준.
 - 스키마 마이그레이션: 선불(v1)의 payments.ym / changes.from을 한 달 앞으로 이동(`migrate()`), 원본은 localStorage `rentapp.v1.bak-v1`에 보관. 복원 시 구버전 백업도 자동 변환.
-- **자투리 날 계산 (v1.18.0~, `contracts.pro`)**: 납부일이 입주일과 다르거나 중간에 퇴실·갱신하면 첫·마지막 기간은 한 달이 안 된다. `pro===true` 인 계약은 산 날짜만큼만 청구한다(`clipOf`·`proCut`, 하루 차이는 한 달로 본다). 새 계약은 true. 값이 없는 예전 계약은 청구액이 달라지지 않으면 `stampPro` 가 true 로 두고, 달라지면 홈 안내 → `viewPro` 에서 사용자가 계약마다 고를 때까지 한 달치 그대로 둔다(false = 그대로 두기). 갱신한 새 계약의 `billFrom` 은 기존 계약이 이미 한 달치로 청구한 날을 다시 청구하지 않게 하는 청구 시작일, `prev` 는 앞 계약 id(갱신 취소에 사용).
+- **자투리 날 계산 (v1.18.0~, `contracts.pro`)**: 납부일이 입주일과 다르거나 중간에 퇴실·갱신하면 첫·마지막 기간은 한 달이 안 된다. `pro===true` 인 계약은 산 날짜만큼만 청구한다(`clipOf`·`proCut`, 하루 차이는 한 달로 보되, 첫 기간이 하루뿐이면 날짜대로 계산한다). 새 계약은 true. 값이 없는 예전 계약은 청구액이 달라지지 않으면 `stampPro` 가 true 로 두고, 달라지면 홈 안내 → `viewPro` 에서 사용자가 계약마다 고를 때까지 한 달치 그대로 둔다(false = 그대로 두기). 갱신한 새 계약의 `billFrom` 은 기존 계약이 이미 한 달치로 청구한 날을 다시 청구하지 않게 하는 청구 시작일, `prev` 는 앞 계약 id(갱신 취소에 사용).
 - contracts.changes[]: 계약 중간 금액 변경 이력 `{from:'YYYY-MM',rent,fee}`. 계약의 rent/fee는 최초 금액이고, `termsAt(c,ym)`이 해당 청구기간에 적용되는 금액을 계산 (`from` 이하 중 가장 최근 값). 과거 청구월은 그대로 유지됨. 금액 표시는 `curTerms`/`lastTerms`/`s.rent` 사용.
 - 보증금 분할: contracts.deposit(총액), downPay(계약금), downPaidOn, balPaidOn(잔금 입금일). 잔금 = deposit-downPay (`balanceOf`, downPay>0일 때만 추적). 잔금 입금일이 비면 홈에 '보증금 잔금 미입금' 표시.
 - 계좌: props.accBank/accNo/accHolder (→ `account` 문자열 합성, 연체 문자에 사용), tenants.refundAcct(보증금 반환 계좌).
@@ -55,10 +55,12 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
 - `op:'record_payment'`: `room`(필수, "101"/"101호"), `building`(같은 이름 호실이 여러 건물일 때), `amount`(원, 정수), `paidOn`(YYYY-MM-DD, 생략 시 오늘), `period`(YYYY-MM 청구월, 생략 시 가장 오래된 미납월), `memo`, `tenant`(낸 사람. 끝난 계약의 밀린 월세도 기록), `again`(같은 날 같은 금액을 정말 두 번 받음). 이전 세입자도 1년 안에 밀린 돈이 있으면 짐작하지 않고 이름을 묻는다(`payWho`). → `openPay` 폼.
 - `op:'register_tenant'`: `name`(필수), `phone`, `guardian`, `guardianPhone`. `room` 이 있으면 입주 계약 폼(`contractForm`)을 열고 `deposit`, `rent`, `fee`, `start`, `end`, `payDay` 도 채운다. 이름+전화가 같은 기존 세입자는 재사용. `room` 이 없으면 세입자 폼만 연다.
 - `op:'register_repair'`: `title`(필수), `room`(+`building`) 또는 `building`(건물 공용), `kind`(누수·전기·보일러·난방·수도·배관·도배·장판·창호·문·가전·시설·기타), `memo`, `urgent`. → 값이 채워진 수리·하자 등록 폼(`repairForm`), 자동 저장 없음.
+- **보낸 앱 확인 (v1.19.0~)**: 인텐트는 어느 앱이나 보낼 수 있으므로 `auto:true` 는 비서가 먼저 `ContentResolver.call(content://com.rentmanager.app.assistant, "approve", <명령 JSON>)` 으로 맡긴 명령만 실행한다(제공자가 호출자를 `com.hwetj.assistant` 로 확인). 인텐트에는 `id`·`ts`·`auto`·`bg` 만 있으면 되고, 실제 내용은 맡긴 JSON 을 쓴다(`Android.takeApproved(id)` 로 한 번만 꺼냄). 맡긴 명령이 없으면 저장하지 않고 업데이트 안내로 답한다.
 - **직접 저장 (`auto:true` 필수, v1.18.0~)**: 폼 없이 저장하고 결과를 돌려준다. 폼과 같은 규칙으로 검사하고, 실패하면 바꾸기 전으로 되돌린다(`aDirect`·`AOPS`). 계약은 `room`(+`building`)이나 `tenant`(이름)로 찾고, 둘 다 주면 둘 다 맞아야 한다.
   - `move_in`(`name`,`room`,`rent` 필수; `phone`,`guardian`,`guardianPhone`,`deposit`,`downPay`,`downPaidOn`,`balPaidOn`,`fee`,`start`,`end`,`payDay`,`memo`. `room` 이 없으면 세입자만) · `move_out`(`endedOn`,`depositReturned` → `unpaid`,`lastPeriod`) · `reopen`(퇴실 취소)
   - `edit_contract`(`start`,`end`,`payDay`,`deposit`,`downPay`,`downPaidOn`,`balPaidOn`; `endedOn`·`depositReturned` 를 주면 퇴실한 최근 계약. 이미 기록한 입금이 기간 밖으로 밀려나는 변경은 거절) · `change_terms`(`rent`,`fee`,`from`) · `renew`(`start`,`end`,`deposit`,`rent`,`fee`)
   - `tenant_info`(`newName`,`phone`,`guardian`,`guardianPhone`,`note` 추가) · `add_room`(`room`,`building`,`kind`,`newBuilding`) · `repair_status`(`title`,`status`=req|sched|done|cancel,`date`,`cost`,`payer`) · `delete_payment`(`paidOn`,`amount`,`period` 중 하나 이상, 한 건일 때만)
+  - 월세 0원은 `rentFree:true` 가 있을 때만 받는다(v1.19.0~, 잘못 들은 금액 방지).
   - `cancel_renew`(갱신 취소: 새 계약에 입금·사진·계약서가 있으면 거절)
   - 이미 처리된 `move_in`·`renew` 를 다시 받으면 `duplicate:true`. 이번에 보낸 값이 저장된 값과 다르면 바꾸지 않고 `differs`(항목 이름)로 알린다(v1.18.1~)
   - `contract_doc`(`date`,`landlord`,`terms`) → 기록용 계약서.

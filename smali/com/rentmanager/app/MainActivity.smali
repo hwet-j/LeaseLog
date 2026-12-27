@@ -162,6 +162,52 @@
     return-object v0
 .end method
 
+# 비서가 AssistantProvider 에 맡긴 저장 명령 가운데 id 가 같은 것을 한 번만 꺼낸다. 없으면 "".
+.method public takeApproved(Ljava/lang/String;)Ljava/lang/String;
+    .locals 3
+    .annotation runtime Landroid/webkit/JavascriptInterface;
+    .end annotation
+
+    :try_start_0
+    sget-object v0, Lcom/rentmanager/app/AssistantProvider;->approved:Ljava/lang/String;
+
+    if-eqz v0, :cond_none
+
+    if-eqz p1, :cond_none
+
+    new-instance v1, Lorg/json/JSONObject;
+
+    invoke-direct {v1, v0}, Lorg/json/JSONObject;-><init>(Ljava/lang/String;)V
+
+    const-string v2, "id"
+
+    invoke-virtual {v1, v2}, Lorg/json/JSONObject;->optString(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v1
+
+    invoke-virtual {v1, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v1
+
+    if-eqz v1, :cond_none
+
+    const/4 v1, 0x0
+
+    sput-object v1, Lcom/rentmanager/app/AssistantProvider;->approved:Ljava/lang/String;
+
+    return-object v0
+    :try_end_0
+    .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
+
+    :catch_0
+    move-exception v0
+
+    :cond_none
+    const-string v0, ""
+
+    return-object v0
+.end method
+
 .method public onBackPressed()V
     .locals 2
 

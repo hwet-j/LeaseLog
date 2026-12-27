@@ -262,9 +262,27 @@ c={"v":1,"id":sys.argv[1],"ts":int(time.time()*1000),"auto":True,"bg":True}; c.u
 print('rentmanager://assistant-bg?cmd='+urllib.parse.quote(json.dumps(c,separators=(',',':')),safe=''))
 PY
 }
+# 3-2-가) 릴리스 APK: 비서가 맡기지 않은 명령(다른 앱이 보낸 인텐트)은 저장하지 않고, shell 은 명령을 맡길 수 없다
+adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkop evil-1 '{"op":"add_room","room":"666","building":"EVIL"}')" -p $PKG >/dev/null
+sleep 9
+if adb shell "content call --uri content://com.rentmanager.app.assistant --method approve --arg '{}'" 2>&1 | grep -q "error=forbidden"; then echo "PASS: approve is assistant-only"; else echo "FAIL: approve answered a non-assistant caller"; fail=1; fi
+adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/null
+if wait_text "처음 시작하기" 90 && ! grep -q "666" $OUT/ui.xml; then echo "PASS: unapproved command was not saved"; else echo "FAIL: unapproved command changed data"; dump_texts; fail=1; fi
+
+# 3-2-나) shell 을 비서로 보는 시험용 APK: 맡긴 명령은 저장된다 (인텐트에는 내용 없이 id 만 보낸다)
+adb install -r out-approve/signed/rent-aligned-signed.apk || fail=1
+mkpair(){ python3 - "$1" "$2" <<'PY'
+import sys,json,time,urllib.parse
+h={"v":1,"id":sys.argv[1],"ts":int(time.time()*1000),"auto":True}; full=dict(h); full.update(json.loads(sys.argv[2])); h["bg"]=True
+print(json.dumps(full,separators=(',',':')))
+print('rentmanager://assistant-bg?cmd='+urllib.parse.quote(json.dumps(h,separators=(',',':')),safe=''))
+PY
+}
 i=0
 for body in '{"op":"add_room","room":"505","building":"CI"}' '{"op":"move_in","room":"505","name":"Tenant","rent":300000,"deposit":1000000,"start":"2026-01-10"}' '{"op":"contract_doc","room":"505","landlord":"Owner"}' '{"op":"move_out","room":"505"}'; do
-  i=$((i+1)); adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkop lease-$i "$body")" -p $PKG >/dev/null
+  i=$((i+1)); pair=$(mkpair lease-$i "$body")
+  adb shell "content call --uri content://com.rentmanager.app.assistant --method approve --arg '$(echo "$pair" | head -1)'" </dev/null
+  adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(echo "$pair" | tail -1)" -p $PKG >/dev/null </dev/null
   # 다음 요청이 앞 요청을 밀어내지 않게, 투명 화면이 스스로 닫힐 때까지 기다린다
   sleep 3; for n in $(seq 1 15); do adb shell dumpsys activity activities | grep -q "AssistantActivity" || break; sleep 1; done
 done
@@ -272,6 +290,7 @@ adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/nul
 # 네 단계가 모두 저장돼야 홈에 "돌려주지 않은 보증금"과 그 세입자가 나온다
 if wait_text "돌려주지 않은 보증금" 90 && grep -q "Tenant" $OUT/ui.xml; then echo "PASS: lease operations saved in background"; else echo "FAIL: lease operations not saved"; dump_texts; fail=1; fi
 shot lease-ops
+adb install -r out/signed/rent-aligned-signed.apk || fail=1
 
 note "4) AI 비서 조회 (op:query) — 비서 앱이 없어도 앱이 죽지 않고, 조회를 처리해 답을 보내려 시도한다"
 mkq(){ python3 - "$1" "$2" <<'PY'
