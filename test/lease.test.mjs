@@ -401,7 +401,7 @@ test('청구액보다 더 받은 돈은 비서 회신과 화면에 보이고, �
   await page.evaluate((id) => window.__rent.acts.contract({ id }), c.id);
   assert.match(await page.locator('body').innerText(), /239,354원 더 받음/);
   await page.evaluate((id) => window.__rent.acts.pay({ c: id, ym: '2026-03' }), c.id);
-  assert.match(await page.locator('.sheet').innerText(), /더 받은 금액\s*239,354원/);
+  assert.match(await page.locator('.sheet').innerText(), /더 받은 금액\s*239,354원[\s\S]*가계부의 예전 월세 수입도 지워야/);
   // 딱 맞거나 모자라면 나오지 않는다
   const next = (await ask('record_payment', { ...pay, paidOn: '2026-05-25' })).data;
   assert.deepEqual([next.remaining, 'overpaid' in next, 'notice' in next], [0, false, false]);
