@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.20.0';
+var APP_VERSION = '1.20.1';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -1581,7 +1581,7 @@ var AOPS={
     x.status='active'; x.endedOn=null; x.depositReturned=false; return leaseOut(x);
   },
   edit_contract:function(c){
-    var past=has(c,'endedOn')||nBool(c,'depositReturned')!=null, x=nLease(c,past?['ended']:['active']), was=strayPays(x), n1=allMonths(x).length, ch=[];
+    var past=has(c,'endedOn')||nBool(c,'depositReturned')!=null, x=nLease(c,past?['ended']:['active']), was=strayPays(x), n1=allMonths(x).length, held=depositHeld(x), ch=[];
     [['start','입주'],['end','만기'],['endedOn','퇴실'],['downPaidOn','계약금 입금'],['balPaidOn','잔금 입금']].forEach(function(f){ var v=nDate(c,f[0],f[1]); if(v){ x[f[0]]=v; ch.push(f[0]); } });
     [['deposit','보증금'],['downPay','계약금']].forEach(function(f){ var v=nMoney(c,f[0],f[1]); if(v!=null){ if(f[0]==='downPay'&&!v&&n0(x.downPay)) x.depUp=false; x[f[0]]=v; ch.push(f[0]); } });
     var dd=nDay(c); if(dd){ x.payDay=dd; ch.push('payDay'); }
@@ -1590,9 +1590,11 @@ var AOPS={
     nNear(x.start,'입주일',731); if(x.endedOn) nNear(x.endedOn,'퇴실일',366);
     if(x.end<x.start) bad('만기일이 입주일보다 빨라요.');
     if(x.endedOn&&x.endedOn<x.start) bad('퇴실일이 입주일보다 빨라요.');
-    if(n0(x.downPay)>n0(x.deposit)) bad('계약금이 보증금보다 커요.');
+    /* 올려서 갱신한 계약의 보증금을 낮추면 화면의 계약 수정처럼 이미 받은 돈도 새 보증금까지만 남기고, 줄어든 만큼 돌려줬는지 확인하게 한다 */
+    var cut=0; if(x.depUp&&has(c,'deposit')&&!has(c,'downPay')){ x.downPay=Math.min(n0(x.downPay),n0(x.deposit)); if(!x.depositReturned) cut=held-depositHeld(x); }
+    if(n0(x.downPay)>n0(x.deposit)) bad(downL(x)+'이 보증금보다 커요.');
     if(strayPays(x)>was) bad('이렇게 바꾸면 이미 기록한 입금이 계약 기간 밖으로 밀려나요. LeaseLog 에서 입금 내역을 먼저 확인해 주세요.');
-    var n2=allMonths(x).length; return Object.assign(leaseOut(x),{changed:ch},n1!==n2? {billedPeriodsBefore:n1} : {});
+    var n2=allMonths(x).length; return Object.assign(leaseOut(x),{changed:ch},n1!==n2? {billedPeriodsBefore:n1} : {},cut>0? {notice:'이미 받은 보증금 '+won(held)+' 중 '+won(cut)+'이 줄었어요. 세입자에게 돌려줬는지 확인하라고 알려 주세요.'} : {});
   },
   change_terms:function(c){
     var x=nLease(c,['active']), rent=nRent(c), fee=nMoney(c,'fee','관리비'); if(rent==null&&fee==null) bad('새 월세나 관리비가 필요해요.');

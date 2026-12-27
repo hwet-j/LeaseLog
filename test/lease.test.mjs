@@ -530,3 +530,40 @@ test('갱신 화면: 보증금을 올렸을 때만 받은 날짜를 묻는다', 
   assert.match(await page.locator('body').innerText(), /기존 금액[\s\S]*올린 금액[\s\S]*미입금/);
   await done();
 });
+
+test('올려서 갱신한 계약의 보증금을 비서로 낮추면 받은 돈도 줄이고 차액을 알린다 (계약금 계약은 거절)', async () => {
+  const { ask, db, done } = await openApp();
+  const ov = async () => (await ask('query', { what: 'overview' })).data, last = async () => (await db()).contracts.at(-1);
+  const edit = (v) => ask('edit_contract', { room: '102', ...v });
+  await ask('move_in', { room: '102', name: '박철수', rent: 500000, deposit: 10000000, start: '2025-06-01' });
+  await ask('renew', { room: '102', deposit: 12000000 });
+  // 올린 금액을 못 받은 채 1,100만: 받은 돈 1,000만은 그대로
+  let r = await edit({ deposit: 11000000 });
+  assert.deepEqual([r.data.balance, r.data.notice, (await last()).downPay], [1000000, undefined, 10000000]);
+  assert.match((await edit({ deposit: 9000000, downPay: 9500000 })).error, /기존 보증금이 보증금보다 커요/);
+  assert.equal((await last()).deposit, 11000000);
+  // 900만: 이미 받은 1,000만 중 100만이 줄어든다
+  r = await edit({ deposit: 9000000 });
+  assert.match(r.data.notice, /10,000,000원 중 1,000,000원이 줄었어요/);
+  assert.deepEqual([(await last()).deposit, (await last()).downPay, r.data.balance], [9000000, 9000000, undefined]);
+  assert.deepEqual((await ov()).depositBalanceUnpaid || [], []);
+  // 같은 요청을 다시 보내도 또 줄지 않는다
+  r = await edit({ deposit: 9000000 });
+  assert.equal(r.data.notice, undefined); assert.equal((await last()).downPay, 9000000);
+  // 퇴실하면 돌려줄 돈은 900만
+  await ask('move_out', { room: '102' });
+  assert.equal((await ov()).depositNotReturned.at(-1).amount, 9000000);
+  await ask('reopen', { room: '102' });
+  // 올린 금액까지 받은 뒤 낮추면 그만큼도 알린다
+  await edit({ deposit: 12000000 }); await edit({ balPaidOn: '2026-06-10' });
+  assert.match((await edit({ deposit: 11000000 })).data.notice, /12,000,000원 중 1,000,000원이/);
+  await done();
+});
+
+test('계약금을 나눠 받은 계약은 보증금을 계약금보다 낮게 고칠 수 없다', async () => {
+  const { ask, db, done } = await openApp();
+  await ask('move_in', { room: '102', name: '박철수', rent: 500000, deposit: 10000000, downPay: 1000000, start: '2025-06-01' });
+  assert.match((await ask('edit_contract', { room: '102', deposit: 500000 })).error, /계약금이 보증금보다 커요/);
+  const c = (await db()).contracts.at(-1); assert.deepEqual([c.deposit, c.downPay], [10000000, 1000000]);
+  await done();
+});
