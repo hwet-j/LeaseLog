@@ -79,6 +79,8 @@ adb shell content query --uri content://media/external/images/media --projection
 adb install -r out-test/signed/rent-aligned-signed.apk || fail=1
 # 고르는 동안 시스템이 앱을 종료하면(예: 앱이 쓰는 글꼴 제공자인 Play 서비스가 재시작될 때 함께 종료) 고른 결과를 받을 화면이 사라진다.
 # 그 종료가 로그에 남은 경우에만 단계를 처음부터 다시 한다(최대 3회). 앱 충돌이나 그냥 전달되지 않은 경우는 그대로 실패다.
+# $1 = 단계에서 받은 로그 파일, $2 = 단계 시작 때의 앱 pid
+system_killed(){ grep -qE "ActivityManager: Killing $2:$PKG/.*depends on provider" "$1" && ! grep -A2 "FATAL EXCEPTION" "$1" | grep -q "Process: $PKG"; }
 pick_step(){
 adb logcat -c
 adb shell am force-stop $PKG
@@ -146,12 +148,13 @@ note "2-2) 파일로 저장 (CREATE_DOCUMENT → 내용 쓰기 → window.__save
 # 앞 단계가 연 공유 창은 앱을 강제 종료해도 남아 앱을 가릴 수 있다: 닫힌 것을 확인하고 넘어간다
 for i in $(seq 1 10); do top | grep -Eqi "chooser|resolver" || break; adb shell input keyevent KEYCODE_BACK; sleep 2; done
 top | grep -Eqi "chooser|resolver" && echo "WARN: share sheet still open"
+save_step(){
 adb shell rm -f /sdcard/Download/ll-save-test.json
 adb shell am force-stop $PKG
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity
 wait_top 60 || echo "WARN: app not on top after 60s"
-sleep 3
+sleep 3; PID0=$(adb shell pidof $PKG | tr -d '\r')
 adb shell input tap $((W/2)) $((H*85/100))
 sleep 5; shot save-picker
 tap_text "SAVE" || tap_text "Save" || tap_text "저장" || { echo "WARN: save button not found"; dump_texts; }
@@ -166,15 +169,23 @@ done
 shot saved
 adb logcat -d > $OUT/logcat-save.txt
 adb shell cat /sdcard/Download/ll-save-test.json > $OUT/saved.json 2>&1
+}
+for try in 1 2 3; do
+  save_step
+  [ $saved = 1 ] && break
+  system_killed $OUT/logcat-save.txt "$PID0" || break
+  echo "NOTE: system killed the app while the save screen was open (try $try), running the step again"
+done
 if grep -q '"hello":"월세"' $OUT/saved.json && [ $saved = 1 ]; then echo "PASS: file saved with content"; else echo "FAIL: file save"; cat $OUT/saved.json; dump_texts; fail=1; fi
 
 note "2-3) 자동 백업 폴더 (OPEN_DOCUMENT_TREE → 파일 쓰기 → 지우기)"
+folder_step(){
 adb shell am force-stop $PKG
 adb shell rm -rf /sdcard/Download/llauto
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity
 wait_top 60 || echo "WARN: app not on top after 60s"
-sleep 3
+sleep 3; PID0=$(adb shell pidof $PKG | tr -d '\r')
 adb shell input tap $((W/2)) $((H*65/100))
 sleep 6; shot folder-picker; ui; dump_texts
 # 다운로드 폴더 자체는 안드로이드가 막으므로 그 안에 새 폴더를 만들어 고른다
@@ -186,8 +197,16 @@ shot folder-ready
 tap_text "USE THIS FOLDER" || tap_text "Use this folder" || { echo "WARN: use button not found"; dump_texts; }
 sleep 3; tap_text "ALLOW" || tap_text "Allow" || { echo "WARN: allow button not found"; dump_texts; }
 for i in $(seq 1 20); do adb logcat -d | grep -q "LL-FOLDER:" && break; sleep 2; done
-adb logcat -d | grep -o "LL-FOLDER:.*" | head -2
-if adb logcat -d | grep -q "LL-FOLDER:wrote=true,deleted=true"; then echo "PASS: folder backup written, old file deleted"; else echo "FAIL: folder backup"; shot folder-fail; ui; dump_texts; fail=1; fi
+adb logcat -d > $OUT/logcat-folder.txt
+grep -o "LL-FOLDER:.*" $OUT/logcat-folder.txt | head -2
+}
+for try in 1 2 3; do
+  folder_step
+  grep -q "LL-FOLDER:" $OUT/logcat-folder.txt && break
+  system_killed $OUT/logcat-folder.txt "$PID0" || break
+  echo "NOTE: system killed the app while the folder screen was open (try $try), running the step again"
+done
+if grep -q "LL-FOLDER:wrote=true,deleted=true" $OUT/logcat-folder.txt; then echo "PASS: folder backup written, old file deleted"; else echo "FAIL: folder backup"; shot folder-fail; ui; dump_texts; fail=1; fi
 
 note "3) AI 비서 인텐트 (rentmanager://assistant) — 콜드 스타트 / 웜 스타트"
 # 데이터가 없는 앱이므로 "없는 호실" 안내 화면이 뜨면 인텐트→네이티브→JS 브릿지→처리→렌더 전체 경로가 동작한 것이다.
