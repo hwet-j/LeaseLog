@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.19.1';
+var APP_VERSION = '1.20.0';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -270,6 +270,13 @@ function prevOf(c){
   var l=db.contracts.filter(function(x){ return x!==c&&x.status==='renewed'&&x.roomId===c.roomId&&x.tenantId===c.tenantId&&x.start<c.start; });
   return c.prev? byId(l,c.prev) : l.filter(function(x){ return x.endedOn&&addD(x.endedOn,1)===c.start; })[0]||null;
 }
+/** 갱신을 취소하면 사라지는 입금일 안내. 금액이 달라 얼마를 받았는지 알 수 없으므로 이전 계약으로 옮기지 않고 알리기만 한다 */
+function undoLost(c){
+  var x=prevOf(c), up=x? n0(c.deposit)-n0(x.deposit) : 0; if(!x||!c.balPaidOn||!balanceOf(c)) return '';
+  if(up===0&&(c.balPaidOn===x.balPaidOn||(noBalance(x)&&n0(c.downPay)===n0(x.downPay)))) return '';
+  var h='새 계약에 적은 '+balL(c)+' 입금일('+kd(c.balPaidOn)+')은 지워져요. ';
+  return h+(noBalance(x)||up<=0? '받은 돈이 있으면 이전 계약에 다시 적어 주세요.' : '올려 받은 '+won(up)+'은 이전 계약에 남지 않으니 돌려줄 돈인지 확인해 주세요.');
+}
 /** 갱신을 취소한다. 새 계약에 쌓인 기록이 있으면 지우지 않고 이유를 돌려준다 */
 function undoRenew(c){
   var x=prevOf(c); if(c.status!=='active'||!x) return '취소할 갱신이 없어요.';
@@ -279,10 +286,12 @@ function undoRenew(c){
   if(noBalance(x)&&n0(c.deposit)===n0(x.deposit)&&n0(c.downPay)===n0(x.downPay)&&c.balPaidOn) x.balPaidOn=c.balPaidOn;
   db.contracts=db.contracts.filter(function(y){ return y!==c; }); x.status='active'; x.endedOn=null; return '';
 }
-/** 갱신한 새 계약에 이어받을 계약금·잔금 기록. 보증금이 그대로면 그대로 옮기고, 잔금을 못 받은 채 보증금이 바뀌면 받은 돈(계약금)은 두고 나머지를 못 받은 잔금으로 둔다 */
-function carryDeposit(c,deposit){
-  var same=n0(deposit)===n0(c.deposit), keep=n0(c.downPay)>0 && (same||(noBalance(c)&&n0(deposit)>n0(c.downPay)));
-  return {downPay:keep?n0(c.downPay):0,downPaidOn:keep?c.downPaidOn||'':'',balPaidOn:keep?c.balPaidOn||'':''};
+/** 갱신한 새 계약에 이어받을 계약금·잔금 기록. 보증금이 그대로면 그대로 옮기고, 잔금을 못 받은 채 보증금이 바뀌면 받은 돈(계약금)은 두고 나머지를 못 받은 잔금으로 둔다.
+    다 받은 보증금을 올리면(depUp) 이미 받은 돈을 downPay 로, 올린 금액을 잔금으로 둔다. paidOn = 남은 돈을 받은 날(없으면 미입금) */
+function carryDeposit(c,deposit,paidOn){
+  if(n0(deposit)>n0(c.deposit)&&!noBalance(c)) return {downPay:n0(c.deposit),downPaidOn:'',balPaidOn:paidOn||'',depUp:true};
+  var same=n0(deposit)===n0(c.deposit), keep=(n0(c.downPay)>0||!!c.depUp) && (same||(noBalance(c)&&n0(deposit)>n0(c.downPay)));
+  return {downPay:keep?n0(c.downPay):0,downPaidOn:keep?c.downPaidOn||'':'',balPaidOn:keep?paidOn||c.balPaidOn||'':'',depUp:keep&&!!c.depUp};
 }
 function visibleMonths(c){
   var t=today();
@@ -422,12 +431,12 @@ function viewHome(){
   if(bal.length){
     h+='<h2>보증금 잔금 미입금 <span class="chip c-part">'+bal.length+'건</span></h2><div class="card flat">';
     bal.forEach(function(c){ var ten=byId(db.tenants,c.tenantId)||{};
-      h+='<div class="row tap" data-act="contract" data-id="'+c.id+'"><div class="grow"><b>'+esc(roomLabel(c))+'</b> · '+esc(ten.name||'')+'<div class="sub">입주 '+kd(c.start)+'</div></div><div class="r"><b>'+won(balanceOf(c))+'</b></div></div>'; });
+      h+='<div class="row tap" data-act="contract" data-id="'+c.id+'"><div class="grow"><b>'+esc(roomLabel(c))+'</b> · '+esc(ten.name||'')+'<div class="sub">'+(c.depUp?'갱신하며 올린 보증금 · ':'입주 ')+kd(c.start)+'</div></div><div class="r"><b>'+won(balanceOf(c))+'</b></div></div>'; });
     h+='</div>';
   }
   if(owe.length){
     h+='<h2>돌려주지 않은 보증금 <span class="chip c-part">'+owe.length+'건</span></h2><div class="card flat">'+owe.map(function(c){
-      return '<div class="row"><div class="grow tap" data-act="contract" data-id="'+c.id+'"><b>'+esc(roomLabel(c))+'</b> · '+esc((byId(db.tenants,c.tenantId)||{}).name||'')+'<div class="sub">퇴실 '+kd(c.endedOn)+' · '+won(depositHeld(c))+'</div>'+(noBalance(c)?'<div class="sub" style="color:var(--red)">잔금 '+won(balanceOf(c))+' 받은 기록 없음 · 받았는지 확인하세요</div>':'')+'</div><button class="btn sm line" data-act="depRet" data-id="'+c.id+'">반환 완료</button></div>'; }).join('')+'</div>';
+      return '<div class="row"><div class="grow tap" data-act="contract" data-id="'+c.id+'"><b>'+esc(roomLabel(c))+'</b> · '+esc((byId(db.tenants,c.tenantId)||{}).name||'')+'<div class="sub">퇴실 '+kd(c.endedOn)+' · '+won(depositHeld(c))+'</div>'+(noBalance(c)?'<div class="sub" style="color:var(--red)">'+balL(c)+' '+won(balanceOf(c))+' 받은 기록 없음 · 받았는지 확인하세요</div>':'')+'</div><button class="btn sm line" data-act="depRet" data-id="'+c.id+'">반환 완료</button></div>'; }).join('')+'</div>';
   }
   var up=[];
   db.contracts.filter(function(c){return c.status==='active';}).forEach(function(c){ allMonths(c).forEach(function(ym){ var s=mstat(c,ym); if(s.k!=='paid' && s.days<=0 && s.days>=-7) up.push({c:c,ym:ym,s:s}); }); });
@@ -489,11 +498,14 @@ function viewRooms(){
   return h;
 }
 
-function balanceOf(c){ return n0(c.downPay)>0? Math.max(0,n0(c.deposit)-n0(c.downPay)) : 0; }
+/** 갱신하며 올린 보증금(depUp)은 '계약금·잔금' 대신 '기존 보증금·올린 보증금'으로 부른다 */
+function downL(c){ return c&&c.depUp? '기존 보증금' : '계약금'; }
+function balL(c){ return c&&c.depUp? '올린 보증금' : '잔금'; }
+function balanceOf(c){ return n0(c.downPay)>0||c.depUp? Math.max(0,n0(c.deposit)-n0(c.downPay)) : 0; }
 function depositKv(c){
-  if(!n0(c.deposit)||!n0(c.downPay)) return '';
-  var h=kv('└ 계약금',won(c.downPay)+(c.downPaidOn?' <span class="sub">'+kd(c.downPaidOn)+' 입금</span>':' <span class="chip c-part">입금일 없음</span>'));
-  if(balanceOf(c)) h+=kv('└ 잔금',won(balanceOf(c))+(c.balPaidOn?' <span class="sub">'+kd(c.balPaidOn)+' 입금</span>':' <span class="chip c-late">미입금</span>'));
+  if(!n0(c.deposit)||(!n0(c.downPay)&&!c.depUp)) return '';
+  var h=kv('└ '+(c.depUp?'기존 금액':'계약금'),won(c.downPay)+(c.downPaidOn?' <span class="sub">'+kd(c.downPaidOn)+' 입금</span>':c.depUp?'':' <span class="chip c-part">입금일 없음</span>'));
+  if(balanceOf(c)) h+=kv('└ '+(c.depUp?'올린 금액':'잔금'),won(balanceOf(c))+(c.balPaidOn?' <span class="sub">'+kd(c.balPaidOn)+' 입금</span>':' <span class="chip c-late">미입금</span>'));
   return h;
 }
 function chgList(c){
@@ -531,7 +543,7 @@ function contractCard(c, mode){
   if(ten.phone) h+='<div class="acts" style="margin:0 0 6px"><button class="btn sm line" data-act="call" data-n="'+esc(ten.phone)+'">전화</button><button class="btn sm line" data-act="sms" data-n="'+esc(ten.phone)+'">문자</button></div>';
   h+=kv('보증금',n0(c.deposit)?won(c.deposit):'')+depositKv(c)+kv('월세',won(curTerms(c).rent))+kv('관리비',won(curTerms(c).fee))+kv('월 납부액','<b>'+won(curTerms(c).rent+curTerms(c).fee)+'</b>')+chgList(c)+
      kv('계약일',kd(c.start))+kv('계약 만기',kd(c.end)+(c.status==='active'?' <span class="chip '+(diff(today(),c.end)<=60?'c-part':'c-wait')+'">'+dday(c.end)+'</span>':''))+kv('월세 납부일','매월 '+c.payDay+'일');
-  if(c.status!=='active') h+=kv('종료일',kd(c.endedOn))+(c.status==='ended'?kv('보증금 반환',c.depositReturned?'반환 완료':(n0(c.deposit)?'<span style="color:var(--red);font-weight:700">미반환 '+won(depositHeld(c))+'</span>'+(noBalance(c)?' <span class="sub">잔금 받은 기록 없음</span>':''):'-')):'');
+  if(c.status!=='active') h+=kv('종료일',kd(c.endedOn))+(c.status==='ended'?kv('보증금 반환',c.depositReturned?'반환 완료':(n0(c.deposit)?'<span style="color:var(--red);font-weight:700">미반환 '+won(depositHeld(c))+'</span>'+(noBalance(c)?' <span class="sub">'+balL(c)+' 받은 기록 없음</span>':''):'-')):'');
   if(c.agency||c.agencyTel) h+=kv('중개사무소',esc(c.agency||'')+(c.agencyTel?' <button class="btn sm line" style="margin-left:6px" data-act="call" data-n="'+esc(c.agencyTel)+'">'+esc(c.agencyTel)+'</button>':''));
   h+=kv('비고',nl(c.memo||''));
   if(c.status==='active') h+='<div class="btns"><button class="btn ghost" data-act="chgTerms" data-id="'+c.id+'">금액 변경</button><button class="btn ghost" data-act="renew" data-id="'+c.id+'">계약 갱신</button><button class="btn dng" data-act="endC" data-id="'+c.id+'">퇴실 처리</button></div>'+(prevOf(c)?'<div class="btns"><button class="btn ghost" data-act="undoRenew" data-id="'+c.id+'">갱신 취소</button></div>':'');
@@ -588,7 +600,7 @@ function makeDoc(c,v){
   var t=byId(db.tenants,c.tenantId)||{}, r=byId(db.rooms,c.roomId)||{}, p=byId(db.props,r.propId)||{}, m=c.status==='active'?curTerms(c):lastTerms(c), bal=balanceOf(c);
   var later=c.status==='active'? (c.changes||[]).filter(function(x){return x.from>today().slice(0,7);}).sort(function(a,b){return a.from<b.from?-1:1;}).map(function(x){return x.from.slice(0,4)+'년 '+periodLabel(c,x.from)+'부터 월세 '+won(x.rent)+(n0(x.fee)?', 관리비 '+won(x.fee):'');}).join(' / ') : '';
   var rows=[['소재지',[p.addr,p.name,r.name].filter(Boolean).join(' ')],['구조',r.kind||''],['임대인',v.landlord||''],['임차인',t.name||''],['연락처',t.phone||''],['실거주자',t.resident||''],
-    ['계약 기간',kd(c.start)+' ~ '+kd(c.end)],['보증금',won(c.deposit)],['계약금',n0(c.downPay)? won(c.downPay)+(c.downPaidOn?' ('+kd(c.downPaidOn)+' 입금)':'') : ''],['잔금',bal? won(bal)+(c.balPaidOn?' ('+kd(c.balPaidOn)+' 입금)':' (미입금)') : ''],
+    ['계약 기간',kd(c.start)+' ~ '+kd(c.end)],['보증금',won(c.deposit)],[downL(c),n0(c.downPay)? won(c.downPay)+(c.downPaidOn?' ('+kd(c.downPaidOn)+' 입금)':'') : ''],[balL(c),bal? won(bal)+(c.balPaidOn?' ('+kd(c.balPaidOn)+' 입금)':' (미입금)') : ''],
     ['월세',won(m.rent)],['관리비',n0(m.fee)? won(m.fee) : ''],['변경 예정',later],['납부일','매월 '+c.payDay+'일 (한 달 사용 후 납부)'],['입금 계좌',p.account||''],['중개사무소',[c.agency,c.agencyTel].filter(Boolean).join(' ')]].filter(function(x){return x[1];});
   var d={id:uid(),on:v.on,landlord:v.landlord||'',terms:v.terms||'',rows:rows};
   if(v.landlord) db.meta.landlord=v.landlord;
@@ -1052,6 +1064,7 @@ function openForm(o){
       }
       return out;
     }
+    if(o.onInput) sh.addEventListener('input',o.onInput);
     sh.addEventListener('change',function(e){ upd(); if(o.onChange) o.onChange(e,el); });
     sh.addEventListener('click',function(e){
       var fn=e.target.getAttribute&&e.target.getAttribute('data-f');
@@ -1147,9 +1160,9 @@ function contractForm(pre,cid){
     {k:'nGuardian',l:'보호자 이름',showIf:['tenantId','new']},
     {k:'nGuardianPhone',l:'보호자 전화번호',type:'tel',showIf:['tenantId','new']},
     {k:'deposit',l:'보증금 총액 (원)',type:'money'},
-    {k:'downPay',l:'계약금 (원)',type:'money',hint:'입력하면 잔금(보증금-계약금)이 자동 계산돼요. 계약금 없이 한 번에 받았다면 비워 두세요.'},
-    {k:'downPaidOn',l:'계약금 입금일',type:'date'},
-    {k:'balPaidOn',l:'잔금 입금일',type:'date',hint:'잔금을 받으면 날짜를 넣어요. 비어 있으면 홈에 미입금으로 표시돼요.'},
+    {k:'downPay',l:downL(c)+' (원)',type:'money',hint:'입력하면 잔금(보증금-계약금)이 자동 계산돼요. 계약금 없이 한 번에 받았다면 비워 두세요.'},
+    {k:'downPaidOn',l:downL(c)+' 입금일',type:'date'},
+    {k:'balPaidOn',l:balL(c)+' 입금일',type:'date',hint:'나머지 돈을 받으면 날짜를 넣어요. 비어 있으면 홈에 미입금으로 표시돼요.'},
     {k:'rent',l:'월세 (원)',type:'money',req:1},
     {k:'fee',l:'관리비 (원)',type:'money'},
     {k:'start',l:'계약일 (입주 시작)',type:'date',req:1},
@@ -1180,7 +1193,7 @@ function contractForm(pre,cid){
         db.tenants.push(nt); tid=nt.id;
       }
       var data={tenantId:tid,deposit:v.deposit,downPay:Math.min(v.downPay,v.deposit)||0,downPaidOn:v.downPaidOn,balPaidOn:v.balPaidOn,rent:v.rent,fee:v.fee,start:v.start,end:v.end,payDay:Number(v.payDay),agency:v.agency,agencyTel:v.agencyTel,memo:v.memo};
-      if(c){ Object.assign(c,data); if(c.status==='ended') c.depositReturned=!!v.depositReturned; }
+      if(c){ if(n0(c.downPay)&&!data.downPay) c.depUp=false; Object.assign(c,data); if(c.status==='ended') c.depositReturned=!!v.depositReturned; }
       else { db.contracts.push(Object.assign({id:uid(),roomId:roomId,status:'active',endedOn:null,depositReturned:false,pro:true},data)); }
       save(); render(); toast('저장했어요');
     },
@@ -1197,22 +1210,31 @@ function endForm(c){
     onSave:function(v){ if(v.endedOn<c.start){ toast('퇴실일이 계약일보다 빨라요'); return false; } if(tooFar(v.endedOn,366)){ toast('퇴실일이 너무 먼 날짜예요. 연도를 확인해 주세요'); return false; } c.status='ended'; c.endedOn=v.endedOn; c.depositReturned=!!v.depositReturned; save(); render(); toast('퇴실 처리했어요'); }});
 }
 function renewForm(c){
-  var ns=addD(c.end,1);
+  var ns=addD(c.end,1), owed=noBalance(c), paidL=owed?'못 받은 잔금과 올린 금액을 모두 받은 날짜':'올린 금액을 받은 날짜';
+  /* 보증금을 올렸을 때만 받은 날짜를 묻는다 */
+  function askPaid(){
+    var e=document.getElementById('f_deposit'), w=document.getElementById('w_balPaidOn'); if(!e||!w) return;
+    var dep=parseInt(digits(e.value)||'0',10), up=dep-n0(c.deposit); w.classList.toggle('hidden',up<=0);
+    if(up>0) w.querySelector('.hint').textContent='보증금을 '+won(up)+' 올렸어요. '+(owed?'못 받은 잔금까지 ':'')+won(dep-depositHeld(c))+'을 받았으면 날짜를 넣고, 아직이면 비워 두세요. 비워 두면 홈에 미입금으로 표시돼요.';
+  }
   openForm({title:'계약 갱신',sub:'기존 계약은 "갱신됨"으로 보관되고, 새 계약이 만들어져요.'+(noBalance(c)?' 아직 못 받은 잔금('+won(balanceOf(c))+')은 새 계약으로 이어져요.':''),values:{start:ns,end:yearLater(ns),deposit:c.deposit,rent:lastTerms(c).rent,fee:lastTerms(c).fee},fields:[
     {k:'start',l:'새 계약 시작일',type:'date',req:1},
     {k:'end',l:'새 계약 만기일',type:'date',req:1},
     {k:'deposit',l:'보증금 (원)',type:'money'},
+    {k:'balPaidOn',l:paidL,type:'date',hint:' '},
     {k:'rent',l:'월세 (원)',type:'money',req:1},
-    {k:'fee',l:'관리비 (원)',type:'money'}],saveLabel:'갱신',
+    {k:'fee',l:'관리비 (원)',type:'money'}],saveLabel:'갱신',onInput:askPaid,
     onChange:function(e,el){ if(e.target.id==='f_start' && e.target.value) el('end').value=yearLater(e.target.value); },
     onSave:function(v){
       if(v.end<v.start){ toast('만기일이 시작일보다 빨라요'); return false; }
       if(v.start<=c.start){ toast('새 계약은 기존 계약일보다 뒤여야 해요'); return false; }
+      var paid=n0(v.deposit)>n0(c.deposit)? v.balPaidOn : ''; if(paid>today()){ toast('받은 날짜가 오늘보다 뒤예요. 아직 안 받았으면 비워 두세요'); return false; }
       if(n0(lastTerms(c).rent)!==0&&!zeroOk(v)) return false;
       /* 만기 전에 새 계약을 시작하면 기존 계약은 그 전날까지만: 같은 기간이 두 번 청구되지 않게 */
       c.status='renewed'; c.endedOn=v.start<=c.end? addD(v.start,-1) : c.end;
-      db.contracts.push(Object.assign(carryDeposit(c,v.deposit),{id:uid(),roomId:c.roomId,tenantId:c.tenantId,status:'active',endedOn:null,depositReturned:false,pro:true,prev:c.id,billFrom:billFromAfter(c,v.start),deposit:v.deposit,rent:v.rent,fee:v.fee,start:v.start,end:v.end,payDay:c.payDay,agency:c.agency,agencyTel:c.agencyTel,memo:c.memo}));
-      save(); render(); toast('갱신했어요'); }});
+      db.contracts.push(Object.assign(carryDeposit(c,v.deposit,paid),{id:uid(),roomId:c.roomId,tenantId:c.tenantId,status:'active',endedOn:null,depositReturned:false,pro:true,prev:c.id,billFrom:billFromAfter(c,v.start),deposit:v.deposit,rent:v.rent,fee:v.fee,start:v.start,end:v.end,payDay:c.payDay,agency:c.agency,agencyTel:c.agencyTel,memo:c.memo}));
+      var n=db.contracts[db.contracts.length-1]; save(); render(); toast(n0(n.deposit)>n0(c.deposit)&&noBalance(n)? '갱신했어요. 못 받은 보증금 '+won(balanceOf(n))+'은 홈에 표시돼요' : '갱신했어요'); }});
+  askPaid();
 }
 function openPay(cid,ym,fill){
   var c=byId(db.contracts,cid); if(!c) return;
@@ -1264,8 +1286,8 @@ var acts={
   chgTerms:function(d){ termsForm(byId(db.contracts,d.id)); },
   delChg:function(d){ var c=byId(db.contracts,d.id); confirmBox(mName(d.from)+'부터의 금액 변경을 삭제할까요?','삭제',function(){ c.changes=(c.changes||[]).filter(function(x){return x.from!==d.from;}); save(); render(); toast('삭제했어요'); },'삭제하면 그 달부터 이전 금액으로 청구돼요.'); },
   renew:function(d){ renewForm(byId(db.contracts,d.id)); },
-  undoRenew:function(d){ var c=byId(db.contracts,d.id), x=c&&prevOf(c); if(!x) return; confirmBox('갱신을 취소할까요?','갱신 취소',function(){ var m=undoRenew(c); if(m) return infoBox('갱신을 취소할 수 없어요',m); save(); nav.stack=nav.stack.filter(function(s){return !(s.t==='contract'&&s.id===c.id);}); render(true); toast('이전 계약으로 되돌렸어요'); },'새 계약('+kd(c.start)+' ~ '+kd(c.end)+')을 지우고 이전 계약('+kd(x.start)+' ~ '+kd(x.end)+')으로 돌아가요.'); },
-  depRet:function(d){ var c=byId(db.contracts,d.id); if(!c) return; confirmBox('보증금을 돌려줬나요?','반환 완료',function(){ c.depositReturned=true; save(); render(); toast('반환 완료로 표시했어요'); },esc(roomLabel(c))+' · '+won(depositHeld(c))+(noBalance(c)?'<br>잔금 '+won(balanceOf(c))+'을 받은 기록이 없어 계약금만 계산했어요. 잔금을 받았다면 계약 수정에서 잔금 입금일을 먼저 적어 주세요.':'')); },
+  undoRenew:function(d){ var c=byId(db.contracts,d.id), x=c&&prevOf(c); if(!x) return; confirmBox('갱신을 취소할까요?','갱신 취소',function(){ var m=undoRenew(c); if(m) return infoBox('갱신을 취소할 수 없어요',m); save(); nav.stack=nav.stack.filter(function(s){return !(s.t==='contract'&&s.id===c.id);}); render(true); toast('이전 계약으로 되돌렸어요'); },'새 계약('+kd(c.start)+' ~ '+kd(c.end)+')을 지우고 이전 계약('+kd(x.start)+' ~ '+kd(x.end)+')으로 돌아가요.'+(undoLost(c)?'<br><b>'+undoLost(c)+'</b>':'')); },
+  depRet:function(d){ var c=byId(db.contracts,d.id); if(!c) return; confirmBox('보증금을 돌려줬나요?','반환 완료',function(){ c.depositReturned=true; save(); render(); toast('반환 완료로 표시했어요'); },esc(roomLabel(c))+' · '+won(depositHeld(c))+(noBalance(c)?'<br>'+balL(c)+' '+won(balanceOf(c))+'을 받은 기록이 없어 '+downL(c)+'만 계산했어요. 받았다면 계약 수정에서 '+balL(c)+' 입금일을 먼저 적어 주세요.':'')); },
   pro:function(){ go({t:'pro'}); },
   proSet:function(d){ var c=byId(db.contracts,d.id); if(!c) return; c.pro=d.v==='1';
     if(c.pro) db.contracts.forEach(function(y){ if(y.billFrom&&prevOf(y)===c) y.billFrom=''; });
@@ -1521,7 +1543,7 @@ function newTenant(c,name){
 var REPAIR_SET=['req','sched','done','cancel'];
 /** 이미 처리된 요청. 이번에 말한 값이 저장된 값과 다르면 바꾸지 않고 differs 로 알린다 */
 function again(c,x,keys){
-  var t=lastTerms(x), d=keys.filter(function(k){ return has(c,k) && String(c[k])!==String(k==='rent'||k==='fee'? t[k] : k==='end'? x.end : n0(x[k])); }), o=Object.assign(leaseOut(x),{duplicate:true});
+  var t=lastTerms(x), d=keys.filter(function(k){ return has(c,k) && String(c[k])!==String(k==='rent'||k==='fee'? t[k] : k==='end'||k==='balPaidOn'? x[k]||'' : n0(x[k])); }), o=Object.assign(leaseOut(x),{duplicate:true});
   if(d.length) o.differs=d; return o;
 }
 /** 며칠만 살았는데 한 달치로 청구되는 기간인지 */
@@ -1551,7 +1573,7 @@ var AOPS={
     var o=leaseOut(x), s=strayPays(x); o.unpaid=unpaidOf(x); if(s) o.paymentsAfterMoveOut=s;
     /* 마지막 기간의 청구액을 비서가 알려 줄 수 있게 따로 보낸다. 날짜 계산을 고르지 않은 예전 계약은 한 달치(fullMonth) */
     var ms=allMonths(x), lm=ms[ms.length-1]; if(lm){ var l=mstat(x,lm); o.lastPeriod={period:periodLabel(x,lm),billed:l.due,remaining:l.remain,fullMonth:c0(x,lm)}; if(l.over) o.lastPeriod.overpaid=l.over; }
-    if(noBalance(x)&&!x.depositReturned){ o.depositToReturn=depositHeld(x); o.notice='잔금 '+won(balanceOf(x))+'을 받은 기록이 없어요. 돌려줄 보증금을 정하기 전에 잔금을 받았는지 확인하라고 알려 주세요.'; }
+    if(noBalance(x)&&!x.depositReturned){ o.depositToReturn=depositHeld(x); o.notice=balL(x)+' '+won(balanceOf(x))+'을 받은 기록이 없어요. 돌려줄 보증금을 정하기 전에 이 돈을 받았는지 확인하라고 알려 주세요.'; }
     return o;
   },
   reopen:function(c){
@@ -1561,7 +1583,7 @@ var AOPS={
   edit_contract:function(c){
     var past=has(c,'endedOn')||nBool(c,'depositReturned')!=null, x=nLease(c,past?['ended']:['active']), was=strayPays(x), n1=allMonths(x).length, ch=[];
     [['start','입주'],['end','만기'],['endedOn','퇴실'],['downPaidOn','계약금 입금'],['balPaidOn','잔금 입금']].forEach(function(f){ var v=nDate(c,f[0],f[1]); if(v){ x[f[0]]=v; ch.push(f[0]); } });
-    [['deposit','보증금'],['downPay','계약금']].forEach(function(f){ var v=nMoney(c,f[0],f[1]); if(v!=null){ x[f[0]]=v; ch.push(f[0]); } });
+    [['deposit','보증금'],['downPay','계약금']].forEach(function(f){ var v=nMoney(c,f[0],f[1]); if(v!=null){ if(f[0]==='downPay'&&!v&&n0(x.downPay)) x.depUp=false; x[f[0]]=v; ch.push(f[0]); } });
     var dd=nDay(c); if(dd){ x.payDay=dd; ch.push('payDay'); }
     var b=nBool(c,'depositReturned'); if(b!=null){ x.depositReturned=b; ch.push('depositReturned'); }
     if(!ch.length) bad('바꿀 내용이 없어요.');
@@ -1584,17 +1606,21 @@ var AOPS={
     var x=nLease(c,['active']), ns=nDate(c,'start','새 계약 시작');
     /* 응답이 늦어 같은 갱신을 다시 보낸 경우: 이미 만든 새 계약을 또 갱신하지 않는다 */
     var prev=db.contracts.some(function(y){ return y.status==='renewed'&&y.roomId===x.roomId&&y.tenantId===x.tenantId&&y.endedOn===addD(x.start,-1); });
-    if(prev&&(ns? ns===x.start : diff(today(),x.end)>180)) return again(c,x,['deposit','rent','fee','end']);
+    if(prev&&(ns? ns===x.start : diff(today(),x.end)>180)) return again(c,x,['deposit','rent','fee','end','balPaidOn']);
     var start=ns||addD(x.end,1), end=nDate(c,'end','새 만기')||yearLater(start), t=lastTerms(x);
     if(end<start) bad('만기일이 시작일보다 빨라요.'); if(start<=x.start) bad('새 계약은 기존 계약일보다 뒤여야 해요.');
     var dep=nMoney(c,'deposit','보증금'), rent=nRent(c), fee=nMoney(c,'fee','관리비'), was=strayPays(x);
     x.status='renewed'; x.endedOn=start<=x.end? addD(start,-1) : x.end;
     if(strayPays(x)>was) bad('새 계약 시작일 뒤로 이미 기록한 입금이 있어요. LeaseLog 에서 확인해 주세요.');
     var n={id:uid(),roomId:x.roomId,tenantId:x.tenantId,status:'active',endedOn:null,depositReturned:false,pro:true,prev:x.id,billFrom:billFromAfter(x,start),deposit:dep==null?x.deposit:dep,rent:rent==null?t.rent:rent,fee:fee==null?t.fee:fee,start:start,end:end,payDay:x.payDay,agency:x.agency,agencyTel:x.agencyTel,memo:x.memo};
-    db.contracts.push(Object.assign(n,carryDeposit(x,n.deposit))); return leaseOut(n);
+    var paid=nDate(c,'balPaidOn','보증금 입금'); if(paid>today()) bad('보증금을 받은 날이 오늘보다 뒤예요. 아직 안 받았으면 빼고 갱신해 주세요.');
+    if(paid&&!noBalance(Object.assign({deposit:n.deposit},carryDeposit(x,n.deposit)))) bad('올린 보증금이나 못 받은 잔금이 없어 보증금 받은 날을 넣을 수 없어요.');
+    db.contracts.push(Object.assign(n,carryDeposit(x,n.deposit,paid)));
+    var o=leaseOut(n); if(n.deposit>n0(x.deposit)&&noBalance(n)) o.notice='보증금을 올렸는데 '+won(balanceOf(n))+'을 받은 기록이 없어 못 받은 돈으로 표시했어요. 받았는지 물어보고, 받았으면 받은 날짜를 잔금 입금일로 저장해 주세요.';
+    return o;
   },
   cancel_renew:function(c){
-    var x=nLease(c,['active']), p=prevOf(x), m=undoRenew(x); if(m) bad(m); return leaseOut(p);
+    var x=nLease(c,['active']), p=prevOf(x), lost=undoLost(x), m=undoRenew(x); if(m) bad(m); return Object.assign(leaseOut(p),lost? {notice:lost} : {});
   },
   tenant_info:function(c){
     var room=has(c,'room')? nRoom(c) : null, nm=normName(aStr(c.tenant,40)), t, ch=[];
