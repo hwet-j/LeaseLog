@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.18.0';
+var APP_VERSION = '1.18.1';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -262,10 +262,10 @@ function stampPro(d){ (d.contracts||[]).forEach(function(c){ if(c.pro==null&&c.s
 function proTodo(){ return db.contracts.filter(function(c){ if(c.pro!=null) return false; var l=proDiff(c); return l.length>0 && (c.status==='active'||l.some(function(x){ return paidSum(c,x.ym)<x.old; })); }); }
 /** 갱신한 새 계약이 청구를 시작할 날. 기존 계약의 마지막 기간이 한 달치로 청구됐으면 그 끝까지는 다시 청구하지 않는다 */
 function billFromAfter(x,start){ if(x.pro===true) return ''; var ms=allMonths(x), lm=ms[ms.length-1], b=lm? dueNominal(x,lm) : ''; return b>start? b : ''; }
-/** 이 계약 바로 앞의 '갱신됨' 계약 */
+/** 이 계약 바로 앞의 '갱신됨' 계약. 예전에 갱신한 계약(prev 없음)은 날짜가 이어질 때만 인정한다: 퇴실했다가 다시 입주한 계약을 갱신으로 착각하면 '갱신 취소'가 새 계약을 지운다 */
 function prevOf(c){
-  var l=db.contracts.filter(function(x){ return x!==c&&x.status==='renewed'&&x.roomId===c.roomId&&x.tenantId===c.tenantId&&x.start<c.start; }).sort(function(a,b){ return a.start<b.start?1:-1; });
-  return (c.prev&&byId(l,c.prev))||l[0]||null;
+  var l=db.contracts.filter(function(x){ return x!==c&&x.status==='renewed'&&x.roomId===c.roomId&&x.tenantId===c.tenantId&&x.start<c.start; });
+  return c.prev? byId(l,c.prev) : l.filter(function(x){ return x.endedOn&&addD(x.endedOn,1)===c.start; })[0]||null;
 }
 /** 갱신을 취소한다. 새 계약에 쌓인 기록이 있으면 지우지 않고 이유를 돌려준다 */
 function undoRenew(c){
@@ -1495,6 +1495,11 @@ function newTenant(c,name){
   db.tenants.push(t); return {t:t,out:{existingTenant:false}};
 }
 var REPAIR_SET=['req','sched','done','cancel'];
+/** 이미 처리된 요청. 이번에 말한 값이 저장된 값과 다르면 바꾸지 않고 differs 로 알린다 */
+function again(c,x,keys){
+  var t=lastTerms(x), d=keys.filter(function(k){ return has(c,k) && String(c[k])!==String(k==='rent'||k==='fee'? t[k] : k==='end'? x.end : n0(x[k])); }), o=Object.assign(leaseOut(x),{duplicate:true});
+  if(d.length) o.differs=d; return o;
+}
 /** 며칠만 살았는데 한 달치로 청구되는 기간인지 */
 function c0(x,ym){ return x.pro!==true&&clipOf(x,ym).part; }
 var AOPS={
@@ -1505,11 +1510,11 @@ var AOPS={
     var start=nNear(nDate(c,'start','입주'),'입주일',731)||today(), end=nDate(c,'end','만기')||yearLater(start); if(end<start) bad('만기일이 입주일보다 빨라요.');
     var cur=activeOf(room.id);
     if(cur){
-      if(normName(tName(cur))===normName(name)&&cur.start===start) return Object.assign(leaseOut(cur),{duplicate:true});
+      if(normName(tName(cur))===normName(name)&&cur.start===start) return again(c,cur,['deposit','downPay','rent','fee','end','payDay']);
       bad(roomName(room.id)+'에는 '+tName(cur)+' 님의 계약이 있어요. 먼저 퇴실 처리해 주세요.');
     }
-    var over=db.contracts.filter(function(x){ return x.roomId===room.id && x.endedOn && x.start<=start && start<x.endedOn; })[0];
-    if(over) bad('입주일이 이전 세입자의 퇴실일('+over.endedOn+')보다 빨라요.');
+    var over=db.contracts.filter(function(x){ return x.roomId===room.id && x.endedOn && start<x.endedOn && end>=x.start; })[0];
+    if(over) bad('입주 기간이 이전 계약('+over.start+' ~ '+over.endedOn+')과 겹쳐요. 입주일을 확인해 주세요.');
     var dep=nMoney(c,'deposit','보증금')||0, down=nMoney(c,'downPay','계약금')||0; if(down>dep) bad('계약금이 보증금보다 커요.');
     var pday=nDay(c)||pd(start).getDate(), nt=newTenant(c,name);
     var n={id:uid(),roomId:room.id,status:'active',endedOn:null,depositReturned:false,pro:true,tenantId:nt.t.id,deposit:dep,downPay:down,downPaidOn:nDate(c,'downPaidOn','계약금 입금'),balPaidOn:nDate(c,'balPaidOn','잔금 입금'),rent:rent,fee:nMoney(c,'fee','관리비')||0,start:start,end:end,payDay:pday,agency:'',agencyTel:'',memo:aStr(c.memo,500)};
@@ -1553,7 +1558,7 @@ var AOPS={
     var x=nLease(c,['active']), ns=nDate(c,'start','새 계약 시작');
     /* 응답이 늦어 같은 갱신을 다시 보낸 경우: 이미 만든 새 계약을 또 갱신하지 않는다 */
     var prev=db.contracts.some(function(y){ return y.status==='renewed'&&y.roomId===x.roomId&&y.tenantId===x.tenantId&&y.endedOn===addD(x.start,-1); });
-    if(prev&&(ns? ns===x.start : diff(today(),x.end)>180)) return Object.assign(leaseOut(x),{duplicate:true});
+    if(prev&&(ns? ns===x.start : diff(today(),x.end)>180)) return again(c,x,['deposit','rent','fee','end']);
     var start=ns||addD(x.end,1), end=nDate(c,'end','새 만기')||yearLater(start), t=lastTerms(x);
     if(end<start) bad('만기일이 시작일보다 빨라요.'); if(start<=x.start) bad('새 계약은 기존 계약일보다 뒤여야 해요.');
     var dep=nMoney(c,'deposit','보증금'), rent=nMoney(c,'rent','월세'), fee=nMoney(c,'fee','관리비'), was=strayPays(x);

@@ -307,3 +307,32 @@ test('파일 저장 창이 떠 있는 동안 비서가 저장한 내용을 덮�
   const d = await db(); assert.equal(d.contracts[0].status, 'ended'); assert.ok(d.meta.lastBackup);
   await done();
 });
+
+test('갱신 취소: 퇴실했다가 다시 입주한 계약은 갱신으로 보지 않는다', async () => {
+  const { page, ask, db, done } = await openApp();
+  await ask('move_in', { room: '102', name: '박철수', rent: 500000, start: '2023-01-10' });
+  await ask('renew', { room: '102' });
+  await ask('move_out', { room: '102', endedOn: '2025-01-09' });
+  await ask('move_in', { room: '102', name: '박철수', rent: 700000, start: '2026-06-01' });
+  const before = await db();
+  assert.equal((await ask('cancel_renew', { room: '102' })).ok, false);
+  assert.deepEqual(await db(), before);
+  await page.evaluate(() => window.__rent.acts.room({ id: 'r102' }));
+  assert.equal(await page.locator('[data-act=undoRenew]').count(), 0);
+  // prev 가 없던 때 갱신한 계약도 날짜가 이어지면 취소할 수 있다
+  await ask('renew', { room: '201' });
+  await page.evaluate(() => { const d = window.__rent.db; delete d.contracts[d.contracts.length - 1].prev; window.__rent.db = d; });
+  assert.equal((await ask('cancel_renew', { room: '201' })).data.end, '2026-06-30');
+  await done();
+});
+
+test('입주: 이전 계약 기간과 겹치면 거절, 값을 바꿔 다시 보내면 다른 항목을 알린다', async () => {
+  const { ask, done } = await openApp();
+  await ask('move_out', { room: '101', endedOn: '2026-06-10' });
+  assert.match((await ask('move_in', { room: '101', name: '새사람', rent: 1, start: '2026-01-05' })).error, /겹쳐요/);
+  assert.equal((await ask('move_in', { room: '101', name: '새사람', rent: 500000, deposit: 5000000, start: '2026-06-10' })).ok, true);
+  const again = await ask('move_in', { room: '101', name: '새사람', rent: 500000, deposit: 9000000, start: '2026-06-10' });
+  assert.deepEqual([again.data.duplicate, again.data.differs, again.data.deposit], [true, ['deposit'], 5000000]);
+  assert.equal((await ask('move_in', { room: '101', name: '새사람', rent: 500000, start: '2026-06-10' })).data.differs, undefined);
+  await done();
+});
