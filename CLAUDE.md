@@ -60,6 +60,7 @@ Java 쪽은 얇은 껍데기(`MainActivity.smali`)만 있다. 데이터는 WebVi
   - `edit_contract`(`start`,`end`,`payDay`,`deposit`,`downPay`,`downPaidOn`,`balPaidOn`; `endedOn`·`depositReturned` 를 주면 퇴실한 최근 계약. 이미 기록한 입금이 기간 밖으로 밀려나는 변경은 거절) · `change_terms`(`rent`,`fee`,`from`) · `renew`(`start`,`end`,`deposit`,`rent`,`fee`)
   - `tenant_info`(`newName`,`phone`,`guardian`,`guardianPhone`,`note` 추가) · `add_room`(`room`,`building`,`kind`,`newBuilding`) · `repair_status`(`title`,`status`=req|sched|done|cancel,`date`,`cost`,`payer`) · `delete_payment`(`paidOn`,`amount`,`period` 중 하나 이상, 한 건일 때만)
   - `cancel_renew`(갱신 취소: 새 계약에 입금·사진·계약서가 있으면 거절)
+  - 이미 처리된 `move_in`·`renew` 를 다시 받으면 `duplicate:true`. 이번에 보낸 값이 저장된 값과 다르면 바꾸지 않고 `differs`(항목 이름)로 알린다(v1.18.1~)
   - `contract_doc`(`date`,`landlord`,`terms`) → 기록용 계약서.
   - 결과에는 이름·호실·날짜·금액만 넣고 연락처·보호자·메모·특약·계좌는 돌려주지 않는다. 테스트: `test/lease.test.mjs`.
 - `op:'show'` (조회용 화면 열기, 데이터 변경·응답 없음): `screen` = `income`(월별 수입, `year` 또는 `ym` 으로 연도 지정, `ym` 을 주면 그 달 막대 강조) · `payments`(납부 내역, `ym`, `filter`=all|unpaid|paid) · `home` · `rooms` · `tenants` · `utilities` · `repairs`(`status`=open|done|all). 열려 있던 폼은 닫는다.
