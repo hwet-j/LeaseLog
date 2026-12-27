@@ -447,11 +447,11 @@ test('갱신해도 못 받은 잔금이 사라지지 않는다 (비서·화면, 
   // 갱신한 뒤 받은 잔금은 갱신을 취소해도 남는다
   await ask('edit_contract', { room: '102', balPaidOn: '2026-06-14' });
   assert.equal((await ask('cancel_renew', { room: '102' })).data.balancePaidOn, '2026-06-14');
-  // 다 받은 계약: 보증금이 그대로면 기록만 옮기고, 바뀌어도 못 받은 잔금을 새로 만들지 않는다
+  // 다 받은 계약: 보증금이 그대로면 기록만 옮기고, 올리면 올린 금액만 못 받은 돈이다
   await ask('renew', { room: '102' });
   assert.deepEqual(await last(), [10000000, 1000000, '2025-06-01', '2026-06-14']);
   await ask('cancel_renew', { room: '102' }); await ask('renew', { room: '102', deposit: 12000000 });
-  assert.deepEqual(await last(), [12000000, 0, '', '']); assert.deepEqual(await unpaid(), []);
+  assert.deepEqual(await last(), [12000000, 10000000, '', '']); assert.deepEqual(await unpaid(), [2000000]);
   // 잔금을 못 받은 채 보증금을 바꾸면 받은 계약금만 빼고 남은 돈이 잔금이다 (화면에서 갱신)
   await page.evaluate(() => { const d = window.__rent.db; d.contracts = d.contracts.filter((c) => c.roomId !== 'r102'); window.__rent.db = d; });
   await ask('move_in', join);
@@ -464,5 +464,69 @@ test('갱신해도 못 받은 잔금이 사라지지 않는다 (비서·화면, 
   // 받은 계약금 이하로 줄이면 남은 잔금이 없다
   await ask('cancel_renew', { room: '102' }); await ask('renew', { room: '102', deposit: 1000000 });
   assert.deepEqual(await last(), [1000000, 0, '', '']); assert.deepEqual(await unpaid(), []);
+  await done();
+});
+
+test('갱신하며 올린 보증금: 받은 날짜가 없으면 못 받은 돈으로, 있으면 받은 돈으로 (비서)', async () => {
+  const { ask, db, done } = await openApp();
+  const ov = async () => (await ask('query', { what: 'overview' })).data;
+  // 계약금 없이 한 번에 받은 계약
+  await ask('move_in', { room: '102', name: '박철수', rent: 500000, deposit: 10000000, start: '2025-06-01' });
+  assert.match((await ask('renew', { room: '102', balPaidOn: '2026-06-14' })).error, /넣을 수 없어요/);
+  assert.match((await ask('renew', { room: '102', deposit: 12000000, balPaidOn: '2099-01-01' })).error, /오늘보다 뒤/);
+  assert.equal((await db()).contracts.filter((c) => c.roomId === 'r102').length, 1);
+  const r = (await ask('renew', { room: '102', deposit: 12000000 })).data;
+  assert.equal(r.balance, 2000000); assert.match(r.notice, /2,000,000원을 받은 기록이 없어/);
+  assert.deepEqual((await ov()).depositBalanceUnpaid.map((x) => x.amount), [2000000]);
+  // 못 받은 채 퇴실하면 돌려줄 돈은 받은 돈까지만
+  const out = (await ask('move_out', { room: '102' })).data;
+  assert.equal(out.depositToReturn, 10000000); assert.match(out.notice, /올린 보증금 2,000,000원/);
+  assert.equal((await ov()).depositNotReturned.at(-1).amount, 10000000);
+  await ask('reopen', { room: '102' });
+  // 받았다고 적은 뒤 갱신을 취소하면 사라지는 기록을 알린다
+  await ask('edit_contract', { room: '102', balPaidOn: '2026-06-15' });
+  assert.deepEqual((await ov()).depositBalanceUnpaid || [], []);
+  const back = (await ask('cancel_renew', { room: '102' })).data;
+  assert.equal(back.deposit, 10000000); assert.match(back.notice, /올려 받은 2,000,000원은 이전 계약에 남지 않으니/);
+  // 받은 날짜를 함께 주면 바로 받은 돈
+  const paid = (await ask('renew', { room: '102', deposit: 12000000, balPaidOn: '2026-06-14' })).data;
+  assert.equal(paid.balancePaidOn, '2026-06-14'); assert.equal(paid.notice, undefined);
+  assert.deepEqual((await ask('renew', { room: '102', start: paid.start, deposit: 12000000, balPaidOn: '2026-06-13' })).data.differs, ['balPaidOn']);
+  // 한 번 더 올리면 1,200만 원까지는 받은 돈
+  assert.equal((await ask('renew', { room: '102', start: '2027-06-20', deposit: 15000000 })).data.balance, 3000000);
+  await done();
+});
+
+test('잔금을 못 받은 채 보증금을 바꿔 갱신한 뒤 적은 입금일: 취소할 때 알리고 옮기지 않는다', async () => {
+  const { page, ask, db, done } = await openApp();
+  await ask('move_in', { room: '102', name: '박철수', rent: 500000, deposit: 10000000, downPay: 1000000, start: '2025-06-20' });
+  await ask('renew', { room: '102', deposit: 12000000 });
+  await ask('edit_contract', { room: '102', balPaidOn: '2026-06-15' });
+  const id = (await db()).contracts.at(-1).id;
+  await page.evaluate((i) => window.__rent.acts.undoRenew({ id: i }), id);
+  assert.match(await page.locator('.sheet').innerText(), /잔금 입금일\(.*\)은 지워져요\. 받은 돈이 있으면 이전 계약에 다시/);
+  await page.locator('.sheet [data-f=no]').click();
+  const back = (await ask('cancel_renew', { room: '102' })).data;
+  assert.equal(back.balance, 9000000); assert.equal(back.balancePaidOn, null); assert.match(back.notice, /이전 계약에 다시 적어/);
+  await done();
+});
+
+test('갱신 화면: 보증금을 올렸을 때만 받은 날짜를 묻는다', async () => {
+  const { page, ask, db, done } = await openApp();
+  await ask('move_in', { room: '102', name: '박철수', rent: 500000, deposit: 10000000, start: '2025-06-20' });
+  const id = (await db()).contracts.at(-1).id, w = page.locator('#w_balPaidOn');
+  const open = () => page.evaluate((i) => window.__rent.acts.renew({ id: i }), id);
+  await open(); assert.equal(await w.isVisible(), false);
+  await page.fill('#f_deposit', '12000000');
+  assert.equal(await w.isVisible(), true); assert.match(await w.innerText(), /올린 금액을 받은 날짜[\s\S]*2,000,000원 올렸어요/);
+  await page.fill('#f_balPaidOn', '2099-01-01'); await page.locator('.sheet [data-f=save]').click();
+  assert.equal(await page.locator('.sheet').count(), 1); // 앞으로 받을 날짜는 받지 않는다
+  await page.fill('#f_deposit', '10000000'); assert.equal(await w.isVisible(), false);
+  await page.fill('#f_deposit', '12000000'); await page.fill('#f_balPaidOn', '');
+  await page.locator('.sheet [data-f=save]').click();
+  const c = (await db()).contracts.at(-1);
+  assert.deepEqual([c.deposit, c.downPay, c.balPaidOn, c.depUp], [12000000, 10000000, '', true]);
+  await page.evaluate((i) => window.__rent.acts.contract({ id: i }), c.id);
+  assert.match(await page.locator('body').innerText(), /기존 금액[\s\S]*올린 금액[\s\S]*미입금/);
   await done();
 });
