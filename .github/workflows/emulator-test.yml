@@ -30,6 +30,18 @@ jobs:
           PY
           ./build.sh
           mkdir -p "$GITHUB_WORKSPACE/out-test" && cp -r out/signed "$GITHUB_WORKSPACE/out-test/"
+      - name: Build approve-test APK (lets adb shell stand in for the assistant app)
+        run: |
+          rm -rf /tmp/approveapp && mkdir /tmp/approveapp
+          cp -r . /tmp/approveapp/ && cd /tmp/approveapp && rm -rf out build out-test
+          python3 - <<'PY'
+          p='smali/com/rentmanager/app/AssistantProvider.smali'; s=open(p,encoding='utf-8').read()
+          m=s.index('.method private matches'); e=s.index('.end method',m); body=s[m:e]
+          assert body.count('"com.hwetj.assistant"')==1
+          open(p,'w',encoding='utf-8').write(s[:m]+body.replace('com.hwetj.assistant','com.android.shell')+s[e:])
+          PY
+          ./build.sh
+          mkdir -p "$GITHUB_WORKSPACE/out-approve" && cp -r out/signed "$GITHUB_WORKSPACE/out-approve/"
       - name: Free disk space (emulator needs ~7GB for userdata)
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/lib/android/sdk/ndk /usr/local/share/powershell /usr/share/swift || true

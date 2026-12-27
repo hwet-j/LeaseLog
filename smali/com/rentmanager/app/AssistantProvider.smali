@@ -2,9 +2,14 @@
 .super Landroid/content/ContentProvider;
 .source "AssistantProvider.java"
 
+# 비서가 approve 로 맡긴 저장 명령(JSON). MainActivity.takeApproved 가 한 번 꺼내 쓴다.
+.field public static volatile approved:Ljava/lang/String;
+
 # 비서 앱(com.hwetj.assistant)과 가계부 앱(com.hwetj.flowledger, 월세 입금 자동 반영용)에게만 스냅샷 파일을 내주는 읽기 전용 제공자.
 # 사용법: ContentResolver.call(content://com.rentmanager.app.assistant, "snapshot", null, null)
 #   -> Bundle{json:String, ts:long} | Bundle{error: forbidden|no_snapshot|unknown_method|read_failed}
+# 저장 명령 맡기기(비서 앱만): call(…, "approve", <명령 JSON>, null) -> Bundle{json:"{\"ok\":true}"} | Bundle{error: forbidden|invalid}
+#   인텐트는 누가 보냈는지 믿을 수 없어서, 바로 저장(auto)은 여기 맡긴 명령만 실행한다.
 # query/insert/update/delete/getType 은 아무것도 노출하지 않는다.
 
 .method public constructor <init>()V
@@ -51,7 +56,83 @@
     return v0
 .end method
 
-.method private callerAllowed()Z
+.method private matches(Ljava/lang/String;Z)Z
+    .locals 1
+
+    if-eqz p2, :cond_any
+
+    const-string v0, "com.hwetj.assistant"
+
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    return v0
+
+    :cond_any
+    invoke-direct {p0, p1}, Lcom/rentmanager/app/AssistantProvider;->isAllowed(Ljava/lang/String;)Z
+
+    move-result v0
+
+    return v0
+.end method
+
+.method private approve(Ljava/lang/String;)Landroid/os/Bundle;
+    .locals 3
+
+    new-instance v0, Landroid/os/Bundle;
+
+    invoke-direct {v0}, Landroid/os/Bundle;-><init>()V
+
+    const/4 v1, 0x1
+
+    invoke-direct {p0, v1}, Lcom/rentmanager/app/AssistantProvider;->callerAllowed(Z)Z
+
+    move-result v1
+
+    if-nez v1, :cond_ok
+
+    const-string v1, "error"
+
+    const-string v2, "forbidden"
+
+    invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putString(Ljava/lang/String;Ljava/lang/String;)V
+
+    return-object v0
+
+    :cond_ok
+    if-eqz p1, :cond_bad
+
+    invoke-virtual {p1}, Ljava/lang/String;->length()I
+
+    move-result v1
+
+    const/16 v2, 0x1f40
+
+    if-gt v1, v2, :cond_bad
+
+    sput-object p1, Lcom/rentmanager/app/AssistantProvider;->approved:Ljava/lang/String;
+
+    const-string v1, "json"
+
+    const-string v2, "{\"ok\":true}"
+
+    invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putString(Ljava/lang/String;Ljava/lang/String;)V
+
+    return-object v0
+
+    :cond_bad
+    const-string v1, "error"
+
+    const-string v2, "invalid"
+
+    invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putString(Ljava/lang/String;Ljava/lang/String;)V
+
+    return-object v0
+.end method
+
+# p1 = 비서 앱만 허용할지
+.method private callerAllowed(Z)Z
     .locals 6
 
     :try_start_0
@@ -63,7 +144,7 @@
 
     if-eqz v0, :cond_uid
 
-    invoke-direct {p0, v0}, Lcom/rentmanager/app/AssistantProvider;->isAllowed(Ljava/lang/String;)Z
+    invoke-direct {p0, v0, p1}, Lcom/rentmanager/app/AssistantProvider;->matches(Ljava/lang/String;Z)Z
 
     move-result v2
 
@@ -101,7 +182,7 @@
 
     aget-object v4, v0, v3
 
-    invoke-direct {p0, v4}, Lcom/rentmanager/app/AssistantProvider;->isAllowed(Ljava/lang/String;)Z
+    invoke-direct {p0, v4, p1}, Lcom/rentmanager/app/AssistantProvider;->matches(Ljava/lang/String;Z)Z
 
     move-result v5
 
@@ -134,6 +215,21 @@
 .method public call(Ljava/lang/String;Ljava/lang/String;Landroid/os/Bundle;)Landroid/os/Bundle;
     .locals 6
 
+    const-string v0, "approve"
+
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_read
+
+    invoke-direct {p0, p2}, Lcom/rentmanager/app/AssistantProvider;->approve(Ljava/lang/String;)Landroid/os/Bundle;
+
+    move-result-object v0
+
+    return-object v0
+
+    :cond_read
     new-instance v0, Landroid/os/Bundle;
 
     invoke-direct {v0}, Landroid/os/Bundle;-><init>()V
@@ -155,7 +251,9 @@
     return-object v0
 
     :cond_snap
-    invoke-direct {p0}, Lcom/rentmanager/app/AssistantProvider;->callerAllowed()Z
+    const/4 v1, 0x0
+
+    invoke-direct {p0, v1}, Lcom/rentmanager/app/AssistantProvider;->callerAllowed(Z)Z
 
     move-result v1
 

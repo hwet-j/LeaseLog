@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.18.1';
+var APP_VERSION = '1.19.0';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -247,10 +247,13 @@ function allMonths(c){
 /* 자투리 날 계산: 납부일이 입주일과 다르거나 중간에 퇴실하면 첫·마지막 기간은 한 달이 안 된다.
    contracts.pro===true 인 계약만 산 날짜만큼 청구한다. 값이 없는 예전 계약은 사용자가 고를 때까지 한 달치 그대로 둔다(viewPro).
    하루 차이는 한 달로 본다: 만기를 입주일과 같은 날짜로 적는 계약이 많다. */
+/** 첫 청구 기간의 날짜 수 */
+function firstDays(c){ var st=billStart(c), ym=st.slice(0,7), d=dayIn(c,ym); return diff(st,d>st? d : dueNominal(c,ym)); }
 function clipOf(c,ym){
   var a=dayIn(c,ym), b=addD(dueNominal(c,ym),-1), st=billStart(c), e=limitOf(c), f=a<st?st:a, t=e&&b>e?e:b;
   var full=diff(a,b)+1, days=Math.max(1,diff(f,t)+1);
-  return {from:f,to:t,days:days,full:full,part:days<full-1};
+  /* 첫 기간이 하루뿐이면 그 하루를 따로 받으므로, 하루 모자란 달을 한 달로 올리지 않는다 (올리면 1년에 하루치를 더 받는다) */
+  return {from:f,to:t,days:days,full:full,part:days<full-(firstDays(c)===1?0:1)};
 }
 function proCut(c,ym,n){ var k=clipOf(c,ym); return k.part? Math.round(n*k.days/k.full) : n; }
 /** 날짜만큼 계산하면 청구액이 달라지는 기간들 */
@@ -488,6 +491,9 @@ function chgList(c){
     '<div class="kv"><span>계약 시작</span><span>월세 '+won(c.rent)+' · 관리비 '+won(c.fee)+'</span></div>'+
     l.map(function(x){ return '<div class="kv"><span>'+mName(x.from)+'부터</span><span>월세 '+won(x.rent)+' · 관리비 '+won(x.fee)+' <button class="ib sm" data-act="delChg" data-id="'+c.id+'" data-from="'+x.from+'" aria-label="삭제">×</button></span></div>'; }).join('');
 }
+/** 월세를 비워 두고 저장하면 0원이 된다. 0원이면 한 번 알리고, 다시 누르면 저장한다 */
+var zeroAsked=0;
+function zeroOk(v){ if(n0(v.rent)>0) return true; if(Date.now()-zeroAsked<8000){ zeroAsked=0; return true; } zeroAsked=Date.now(); toast('월세가 0원이에요. 맞으면 저장을 한 번 더 눌러 주세요',5000); return false; }
 function termsForm(c){
   var ms=allMonths(c); if(!ms.length){ toast('청구 월이 없어요'); return; }
   var cur=today().slice(0,7), def=ms.filter(function(m){return m>=cur;})[0]||ms[ms.length-1], t=lastTerms(c);
@@ -498,6 +504,7 @@ function termsForm(c){
       {k:'rent',l:'새 월세 (원)',type:'money',req:1},
       {k:'fee',l:'새 관리비 (원)',type:'money'}],saveLabel:'변경 적용',
     onSave:function(v){
+      if(!zeroOk(v)) return false;
       if(!c.changes) c.changes=[];
       c.changes=c.changes.filter(function(x){return x.from!==v.from;});
       c.changes.push({from:v.from,rent:v.rent,fee:v.fee});
@@ -1153,6 +1160,7 @@ function contractForm(pre,cid){
     },
     onSave:function(v){
       if(v.end<v.start){ toast('만기일이 계약일보다 빨라요'); return false; }
+      if(!(c&&n0(c.rent)===0)&&!zeroOk(v)) return false;
       if(!c && activeOf(roomId)){ toast('이미 입주 중인 계약이 있어요'); return false; }
       var tid=v.tenantId;
       if(tid==='new'){
@@ -1188,6 +1196,7 @@ function renewForm(c){
     onSave:function(v){
       if(v.end<v.start){ toast('만기일이 시작일보다 빨라요'); return false; }
       if(v.start<=c.start){ toast('새 계약은 기존 계약일보다 뒤여야 해요'); return false; }
+      if(n0(lastTerms(c).rent)!==0&&!zeroOk(v)) return false;
       /* 만기 전에 새 계약을 시작하면 기존 계약은 그 전날까지만: 같은 기간이 두 번 청구되지 않게 */
       c.status='renewed'; c.endedOn=v.start<=c.end? addD(v.start,-1) : c.end;
       db.contracts.push({id:uid(),roomId:c.roomId,tenantId:c.tenantId,status:'active',endedOn:null,depositReturned:false,pro:true,prev:c.id,billFrom:billFromAfter(c,v.start),deposit:v.deposit,rent:v.rent,fee:v.fee,start:v.start,end:v.end,payDay:c.payDay,agency:c.agency,agencyTel:c.agencyTel,memo:c.memo});
@@ -1377,6 +1386,7 @@ function findRoom(name,building){
   if(list.length>1) return {err:'"'+name+'" 호실이 여러 건물에 있어요. 건물 이름을 함께 알려 주세요.\n'+list.map(function(r){return roomName(r.id);}).join(', ')};
   return {room:list[0]};
 }
+var NOTRUST='이 요청을 비서가 보냈는지 확인하지 못해 저장하지 않았어요. 비서 앱을 최신 버전으로 업데이트한 뒤 다시 말씀해 주세요.';
 var BROKEN='LeaseLog 에 저장된 내용을 읽지 못해 새로 저장하지 않았어요. LeaseLog 를 열어 안내를 확인해 주세요.';
 var NOSAVE='휴대폰에 저장하지 못했어요. LeaseLog 를 열어 저장 공간을 확인해 주세요.';
 /** 이 호실의 입금이 누구 것인지 고른다. 오래된 계약부터 돌려준다. 이전 세입자도 밀린 돈이 있으면 짐작하지 않고 이름을 묻는다 */
@@ -1453,6 +1463,8 @@ function bad(m){ throw new AErr(m); }
 function has(c,k){ return c[k]!=null&&c[k]!==''; }
 function nDate(c,k,l){ if(!has(c,k)) return ''; var d=aDate(c[k]); if(!d) bad(l+' 날짜가 올바르지 않아요. (YYYY-MM-DD)'); return d; }
 function nMoney(c,k,l){ if(!has(c,k)) return null; var m=aMoney(c[k]); if(m<0) bad(l+' 금액이 올바르지 않아요.'); return m; }
+/** 월세 0원은 잘못 들은 것일 수 있어, 정말 받지 않는다고 확인한 요청(rentFree)만 받는다 */
+function nRent(c){ var m=nMoney(c,'rent','월세'); if(m===0&&c.rentFree!==true) bad('월세가 0원이에요. 월세를 받지 않는 계약이 맞는지 확인해 주세요.'); return m; }
 function nDay(c){ if(!has(c,'payDay')) return null; var d=Number(c.payDay); if(!(Number.isInteger(d)&&d>=1&&d<=31)) bad('납부일은 1~31 사이여야 해요.'); return d; }
 function nBool(c,k){ return typeof c[k]==='boolean'? c[k] : null; }
 function nRoom(c){ var rm=findRoom(aStr(c.room,30),aStr(c.building,40)); if(rm.err) bad(rm.err); return rm.room; }
@@ -1506,7 +1518,7 @@ var AOPS={
   move_in:function(c){
     var name=aStr(c.name,40); if(!name) bad('세입자 이름이 필요해요.');
     if(!has(c,'room')){ var only=newTenant(c,name); return Object.assign({tenant:only.t.name,contract:false},only.out); }
-    var room=nRoom(c), rent=nMoney(c,'rent','월세'); if(rent==null) bad('월세 금액이 필요해요.');
+    var room=nRoom(c), rent=nRent(c); if(rent==null) bad('월세 금액이 필요해요.');
     var start=nNear(nDate(c,'start','입주'),'입주일',731)||today(), end=nDate(c,'end','만기')||yearLater(start); if(end<start) bad('만기일이 입주일보다 빨라요.');
     var cur=activeOf(room.id);
     if(cur){
@@ -1547,7 +1559,7 @@ var AOPS={
     var n2=allMonths(x).length; return Object.assign(leaseOut(x),{changed:ch},n1!==n2? {billedPeriodsBefore:n1} : {});
   },
   change_terms:function(c){
-    var x=nLease(c,['active']), rent=nMoney(c,'rent','월세'), fee=nMoney(c,'fee','관리비'); if(rent==null&&fee==null) bad('새 월세나 관리비가 필요해요.');
+    var x=nLease(c,['active']), rent=nRent(c), fee=nMoney(c,'fee','관리비'); if(rent==null&&fee==null) bad('새 월세나 관리비가 필요해요.');
     var ms=allMonths(x), cur=today().slice(0,7), from=has(c,'from')? aYm(c.from) : (ms.filter(function(m){return m>=cur;})[0]||ms[ms.length-1]);
     if(!from||ms.indexOf(from)<0) bad('적용할 달이 이 계약의 청구 기간이 아니에요.');
     var t=termsAt(x,from), nx={from:from,rent:rent==null?t.rent:rent,fee:fee==null?t.fee:fee};
@@ -1561,7 +1573,7 @@ var AOPS={
     if(prev&&(ns? ns===x.start : diff(today(),x.end)>180)) return again(c,x,['deposit','rent','fee','end']);
     var start=ns||addD(x.end,1), end=nDate(c,'end','새 만기')||yearLater(start), t=lastTerms(x);
     if(end<start) bad('만기일이 시작일보다 빨라요.'); if(start<=x.start) bad('새 계약은 기존 계약일보다 뒤여야 해요.');
-    var dep=nMoney(c,'deposit','보증금'), rent=nMoney(c,'rent','월세'), fee=nMoney(c,'fee','관리비'), was=strayPays(x);
+    var dep=nMoney(c,'deposit','보증금'), rent=nRent(c), fee=nMoney(c,'fee','관리비'), was=strayPays(x);
     x.status='renewed'; x.endedOn=start<=x.end? addD(start,-1) : x.end;
     if(strayPays(x)>was) bad('새 계약 시작일 뒤로 이미 기록한 입금이 있어요. LeaseLog 에서 확인해 주세요.');
     var n={id:uid(),roomId:x.roomId,tenantId:x.tenantId,status:'active',endedOn:null,depositReturned:false,pro:true,prev:x.id,billFrom:billFromAfter(x,start),deposit:dep==null?x.deposit:dep,rent:rent==null?t.rent:rent,fee:fee==null?t.fee:fee,start:start,end:end,payDay:x.payDay,agency:x.agency,agencyTel:x.agencyTel,memo:x.memo};
@@ -1831,6 +1843,12 @@ window.__assistant=function(c){
     try{ if(localStorage.getItem(ASSIST_LAST)===id) return; }catch(e){}
     if(Math.abs(Date.now()-ts)>ASSIST_TTL) return;
     try{ localStorage.setItem(ASSIST_LAST,id); }catch(e){}
+    /* 인텐트는 어느 앱이나 보낼 수 있다. 바로 저장은 비서가 제공자(approve)에 맡긴 명령만, 인텐트가 아니라 맡긴 내용대로 실행한다 */
+    if(c.auto===true&&A&&A.takeApproved){
+      var own=null; try{ own=JSON.parse(A.takeApproved(id)||'null'); }catch(e){}
+      if(!own||own.id!==id||own.v!==1||own.auto!==true||!(Math.abs(Date.now()-Number(own.ts))<=ASSIST_TTL)) return qSend(id,{ok:false,error:NOTRUST});
+      c=own;
+    }
     if(c.op==='query') return aQuery(id,c); /* 조회는 화면·폼을 건드리지 않는다 */
     while(modals.length) closeSheet();
     if(c.op==='record_payment') aPayment(c,id);
