@@ -80,7 +80,7 @@ test('퇴실: 이름만으로도 처리하고, 밀린 금액을 알리며, 취�
   assert.equal(r.ok, true);
   assert.deepEqual([r.data.room.includes('101'), r.data.endedOn, r.data.depositReturned], [true, '2026-06-15', true]);
   assert.equal(r.data.unpaid, 2000000); // 2~5월분. 6월분은 퇴실일인 오늘이 납부일이라 아직 연체가 아니다
-  assert.equal(r.data.lastPeriod.remaining, 500000);
+  assert.equal(r.data.lastPeriod.remaining, 100000); // 6/10~6/15, 30일 중 6일
   assert.equal((await ask('move_out', { room: '101' })).ok, false, '이미 퇴실');
   assert.equal((await ask('move_out', { room: '201', endedOn: '2020-01-01' })).ok, false);
   assert.equal((await ask('edit_contract', { room: '101', endedOn: '2026-06-14', depositReturned: false })).data.endedOn, '2026-06-14');
@@ -188,5 +188,122 @@ test('계약서: 화면에서 직접 작성, 임대인 이름은 다음에 채�
   await page.locator('[data-act=newDoc]').click();
   assert.equal(await page.inputValue('#f_landlord'), '홍길동');
   assert.equal((await db()).contracts[1].docs.length, 1);
+  await done();
+});
+
+const nm = (r) => r.data;
+test('자투리 날: 납부일이 입주일과 달라도 1년치 합계가 12개월분이고, 재계약해도 겹치지 않는다', async () => {
+  const { ask, page, done } = await openApp();
+  const a = nm(await ask('move_in', { name: '새사람', room: '102', rent: 310000, start: '2026-01-15', end: '2027-01-14', payDay: 20 }));
+  assert.deepEqual(a.partialPeriods, [{ period: '1/15-1/19 (5일분)', days: 5, billed: 50000 }, { period: '12/20-1/14 (26일분)', days: 26, billed: 260000 }]);
+  const sum = (o) => page.evaluate((only) => { const R = window.__rent; return R.db.contracts.filter((c) => c.roomId === 'r102' && (!only || c.status === 'active')).reduce((n, c) => n + R.allMonths(c).reduce((s, y) => s + R.mstat(c, y).due, 0), 0); }, o);
+  assert.equal(await sum(), 310000 * 12);
+  assert.equal((await ask('renew', { room: '102' })).ok, true);
+  assert.equal(await sum(), 310000 * 24);
+  await done();
+});
+test('만기 전에 재계약하면 겹친 달을 옛 금액과 새 금액으로 나눠 청구한다', async () => {
+  const { ask, page, done } = await openApp();
+  await ask('move_in', { name: '새사람', room: '102', rent: 310000, start: '2026-01-01', payDay: 1 });
+  await ask('renew', { room: '102', start: '2026-07-15', rent: 620000 });
+  const july = await page.evaluate(() => window.__rent.db.contracts.filter((c) => c.roomId === 'r102').map((c) => window.__rent.mstat(c, '2026-07').due));
+  assert.deepEqual(july, [140000, 340000]);
+  await done();
+});
+test('만기를 입주일과 같은 날짜로 적은 계약은 재계약해도 하루치가 깎이지 않는다', async () => {
+  const { ask, done } = await openApp();
+  await ask('move_in', { name: '새사람', room: '102', rent: 300000, start: '2026-01-10', end: '2027-01-10', payDay: 10 });
+  const r = nm(await ask('renew', { room: '102' }));
+  assert.equal(r.start, '2027-01-11'); assert.equal(r.partialPeriods, undefined);
+  await done();
+});
+test('예전 계약은 바뀌는 금액을 보여 주고, 고른 뒤에만 바뀐다', async () => {
+  const { page, ask, done } = await openApp();
+  await page.evaluate(() => { const d = window.__rent.db; d.contracts = d.contracts.filter((c) => c.id === 'c101'); delete d.contracts[0].pro; d.contracts[0].payDay = 25; d.payments = []; window.__rent.render(); });
+  const due = () => page.evaluate(() => { const R = window.__rent, c = R.db.contracts[0]; return R.mstat(c, R.allMonths(c)[0]).due; });
+  assert.equal(await due(), 500000);
+  await page.click('[data-act=pro]');
+  assert.match(await page.innerText('#main'), /1\/10-1\/24 \(15일\)[\s\S]*500,000원 → 241,936원/);
+  await page.click('[data-act=proSet][data-v="1"]');
+  assert.equal(await due(), 241936);
+  assert.equal(await page.locator('[data-act=pro]').count(), 0);
+  await done();
+});
+test('예전 계약을 고르지 않고 재계약해도 이미 한 달치로 청구한 날은 다시 청구하지 않는다', async () => {
+  const { page, ask, done } = await openApp();
+  await page.evaluate(() => { const d = window.__rent.db; d.contracts = d.contracts.filter((c) => c.id === 'c101'); delete d.contracts[0].pro; d.contracts[0].payDay = 25; });
+  await ask('renew', { room: '101' });
+  const f = await page.evaluate(() => { const R = window.__rent, c = R.db.contracts[1]; return [c.billFrom, R.allMonths(c)[0], R.mstat(c, '2027-01').due]; });
+  assert.deepEqual(f, ['2027-01-25', '2027-01', 500000]);
+  await done();
+});
+test('입금: 다시 보내면 중복, 정말 두 번이면 again, 이전 세입자 돈은 이름으로 구분한다', async () => {
+  const { ask, db, done } = await openApp();
+  const pay = { room: '101', amount: 500000, paidOn: '2026-06-10' };
+  assert.equal(nm(await ask('record_payment', pay)).duplicate, false);
+  const d = nm(await ask('record_payment', pay)); assert.equal(d.duplicate, true); assert.match(d.period, /^2월분/); assert.equal(d.tenant, '김민수');
+  const again = nm(await ask('record_payment', { ...pay, again: true })); assert.equal(again.duplicate, false); assert.match(again.period, /^3월분/);
+  await ask('move_out', { room: '101', endedOn: '2026-06-09' });
+  assert.equal(nm(await ask('record_payment', { ...pay, paidOn: '2026-06-11' })).tenant, '김민수'); // 공실이어도 밀린 돈을 받는다
+  await ask('move_in', { room: '101', name: '새사람', rent: 500000, start: '2026-06-10' });
+  const q = await ask('record_payment', { ...pay, paidOn: '2026-06-12' });
+  assert.equal(q.ok, false); assert.match(q.error, /이전 세입자: 김민수/);
+  const n = nm(await ask('record_payment', { ...pay, paidOn: '2026-06-12', tenant: '김민수' }));
+  assert.equal(n.tenant, '김민수');
+  const last = (await db()).payments.at(-1); assert.equal(last.contractId, 'c101');
+  await done();
+});
+test('재계약 취소: 되돌리고, 새 계약에 입금이 있으면 거절한다', async () => {
+  const { ask, db, done } = await openApp();
+  await ask('renew', { room: '201' });
+  const r = nm(await ask('cancel_renew', { room: '201' })); assert.equal(r.end, '2026-06-30'); assert.equal(r.status, 'active');
+  assert.equal((await db()).contracts.length, 2);
+  await ask('renew', { room: '201' });
+  await ask('record_payment', { room: '201', amount: 400000, period: '2026-07', paidOn: '2026-06-15' });
+  assert.match((await ask('cancel_renew', { room: '201' })).error, /입금이 있어/);
+  assert.match((await ask('cancel_renew', { room: '101' })).error, /취소할 갱신이 없어요/);
+  await done();
+});
+test('잘못된 값: 먼 날짜와 숫자 없는 전화번호는 저장하지 않는다', async () => {
+  const { ask, db, done } = await openApp();
+  assert.equal((await ask('move_out', { room: '101', endedOn: '2099-01-01' })).ok, false);
+  assert.equal((await ask('record_payment', { room: '101', amount: 1, paidOn: '2036-06-10' })).ok, false);
+  assert.equal((await ask('tenant_info', { room: '101', phone: '모름' })).ok, false);
+  const d = await db(); assert.equal(d.tenants[0].phone, '010-1234-5678'); assert.equal(d.contracts[0].status, 'active');
+  await done();
+});
+test('입주: 기존 세입자의 빈 연락처·보호자를 채우고 같은 사람을 또 만들지 않는다', async () => {
+  const { ask, db, page, done } = await openApp();
+  await page.evaluate(() => { window.__rent.db.tenants.push({ id: 't3', name: '박빈칸', phone: '', notes: [] }); });
+  const r = nm(await ask('move_in', { name: '박빈칸', room: '102', rent: 300000, phone: '010-7777-8888', guardian: '보호자이름' }));
+  assert.deepEqual([r.existingTenant, r.filled, r.kept], [true, ['phone', 'guardian'], []]);
+  const t = (await db()).tenants; assert.equal(t.length, 3); assert.equal(t[2].phone, '010-7777-8888'); assert.equal(t[2].guardian, '보호자이름');
+  await done();
+});
+test('호실 여러 개 추가, 계약서 재전송, 깨진 저장소', async () => {
+  const { ask, db, page, done } = await openApp();
+  assert.equal(nm(await ask('add_room', { room: '103, 104' })).count, 2);
+  assert.deepEqual((await db()).rooms.slice(-2).map((x) => x.name), ['103', '104']);
+  assert.equal(nm(await ask('contract_doc', { room: '101', landlord: '정' })).duplicate, false);
+  assert.equal(nm(await ask('contract_doc', { room: '101', landlord: '정' })).duplicate, true);
+  assert.equal((await db()).contracts[0].docs.length, 1);
+  await page.evaluate(() => localStorage.setItem('rentapp.v1', '{깨짐')); await page.reload();
+  assert.match((await ask('add_room', { room: '105' })).error, /읽지 못해/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('rentapp.v1')), '{깨짐');
+  await done();
+});
+test('보증금: 돌려주지 않은 보증금과 못 받은 잔금을 조회와 홈에 보여 준다', async () => {
+  const { ask, page, done } = await openApp();
+  await ask('edit_contract', { room: '201', downPay: 1000000 });
+  await ask('move_out', { room: '101', endedOn: '2026-06-10' });
+  const o = nm(await ask('query', { what: 'overview' }));
+  assert.deepEqual(o.depositBalanceUnpaid.map((x) => x.amount), [2000000]); assert.deepEqual(o.depositNotReturned.map((x) => [x.room, x.amount]), [['101', 5000000]]);
+  assert.match(await page.innerText('#main'), /돌려주지 않은 보증금/);
+  await done();
+});
+test('파일 저장 창이 떠 있는 동안 비서가 저장한 내용을 덮어쓰지 않는다', async () => {
+  const { page, db, done } = await openApp();
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('rentapp.v1')); d.contracts[0].status = 'ended'; d.contracts[0].endedOn = '2026-06-15'; localStorage.setItem('rentapp.v1', JSON.stringify(d)); window.__saved('ok'); });
+  const d = await db(); assert.equal(d.contracts[0].status, 'ended'); assert.ok(d.meta.lastBackup);
   await done();
 });

@@ -234,6 +234,24 @@ sleep 9
 if adb shell dumpsys activity activities | grep -q "AssistantActivity"; then echo "FAIL: AssistantActivity did not close itself"; fail=1; else echo "PASS: AssistantActivity closed itself"; fi
 adb logcat -d | grep -E "FATAL EXCEPTION|VerifyError" && { echo "FAIL: crash in assistant-bg"; fail=1; }
 
+note "3-2) 비서 직접 저장 — 호실 추가 → 입주 → 계약서 → 퇴실이 투명 화면만으로 저장된다"
+mkop(){ python3 - "$1" "$2" <<'PY'
+import sys,json,time,urllib.parse
+c={"v":1,"id":sys.argv[1],"ts":int(time.time()*1000),"auto":True,"bg":True}; c.update(json.loads(sys.argv[2]))
+print('rentmanager://assistant-bg?cmd='+urllib.parse.quote(json.dumps(c,separators=(',',':')),safe=''))
+PY
+}
+i=0
+for body in '{"op":"add_room","room":"505","building":"CI"}' '{"op":"move_in","room":"505","name":"Tenant","rent":300000,"deposit":1000000,"start":"2026-01-10"}' '{"op":"contract_doc","room":"505","landlord":"Owner"}' '{"op":"move_out","room":"505"}'; do
+  i=$((i+1)); adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkop lease-$i "$body")" -p $PKG >/dev/null
+  # 다음 요청이 앞 요청을 밀어내지 않게, 투명 화면이 스스로 닫힐 때까지 기다린다
+  sleep 3; for n in $(seq 1 15); do adb shell dumpsys activity activities | grep -q "AssistantActivity" || break; sleep 1; done
+done
+adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/null
+# 네 단계가 모두 저장돼야 홈에 "돌려주지 않은 보증금"과 그 세입자가 나온다
+if wait_text "돌려주지 않은 보증금" 90 && grep -q "Tenant" $OUT/ui.xml; then echo "PASS: lease operations saved in background"; else echo "FAIL: lease operations not saved"; dump_texts; fail=1; fi
+shot lease-ops
+
 note "4) AI 비서 조회 (op:query) — 비서 앱이 없어도 앱이 죽지 않고, 조회를 처리해 답을 보내려 시도한다"
 mkq(){ python3 - "$1" "$2" <<'PY'
 import sys,json,time,urllib.parse
