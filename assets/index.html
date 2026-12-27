@@ -275,7 +275,14 @@ function undoRenew(c){
   var x=prevOf(c); if(c.status!=='active'||!x) return '취소할 갱신이 없어요.';
   if(db.payments.some(function(p){ return p.contractId===c.id; })) return '새 계약에 이미 기록한 입금이 있어 갱신을 취소할 수 없어요. 입금 기록을 먼저 확인해 주세요.';
   if(db.files.some(function(f){ return f.ownerId===c.id; })||(c.docs||[]).length) return '새 계약에 첨부 사진이나 계약서가 있어 갱신을 취소할 수 없어요. LeaseLog 에서 먼저 확인해 주세요.';
+  /* 갱신한 뒤 적은 잔금 입금일은 되돌린 계약에 남긴다 */
+  if(noBalance(x)&&n0(c.deposit)===n0(x.deposit)&&n0(c.downPay)===n0(x.downPay)&&c.balPaidOn) x.balPaidOn=c.balPaidOn;
   db.contracts=db.contracts.filter(function(y){ return y!==c; }); x.status='active'; x.endedOn=null; return '';
+}
+/** 갱신한 새 계약에 이어받을 계약금·잔금 기록. 보증금이 그대로면 그대로 옮기고, 잔금을 못 받은 채 보증금이 바뀌면 받은 돈(계약금)은 두고 나머지를 못 받은 잔금으로 둔다 */
+function carryDeposit(c,deposit){
+  var same=n0(deposit)===n0(c.deposit), keep=n0(c.downPay)>0 && (same||(noBalance(c)&&n0(deposit)>n0(c.downPay)));
+  return {downPay:keep?n0(c.downPay):0,downPaidOn:keep?c.downPaidOn||'':'',balPaidOn:keep?c.balPaidOn||'':''};
 }
 function visibleMonths(c){
   var t=today();
@@ -1191,7 +1198,7 @@ function endForm(c){
 }
 function renewForm(c){
   var ns=addD(c.end,1);
-  openForm({title:'계약 갱신',sub:'기존 계약은 "갱신됨"으로 보관되고, 새 계약이 만들어져요.',values:{start:ns,end:yearLater(ns),deposit:c.deposit,rent:lastTerms(c).rent,fee:lastTerms(c).fee},fields:[
+  openForm({title:'계약 갱신',sub:'기존 계약은 "갱신됨"으로 보관되고, 새 계약이 만들어져요.'+(noBalance(c)?' 아직 못 받은 잔금('+won(balanceOf(c))+')은 새 계약으로 이어져요.':''),values:{start:ns,end:yearLater(ns),deposit:c.deposit,rent:lastTerms(c).rent,fee:lastTerms(c).fee},fields:[
     {k:'start',l:'새 계약 시작일',type:'date',req:1},
     {k:'end',l:'새 계약 만기일',type:'date',req:1},
     {k:'deposit',l:'보증금 (원)',type:'money'},
@@ -1204,7 +1211,7 @@ function renewForm(c){
       if(n0(lastTerms(c).rent)!==0&&!zeroOk(v)) return false;
       /* 만기 전에 새 계약을 시작하면 기존 계약은 그 전날까지만: 같은 기간이 두 번 청구되지 않게 */
       c.status='renewed'; c.endedOn=v.start<=c.end? addD(v.start,-1) : c.end;
-      db.contracts.push({id:uid(),roomId:c.roomId,tenantId:c.tenantId,status:'active',endedOn:null,depositReturned:false,pro:true,prev:c.id,billFrom:billFromAfter(c,v.start),deposit:v.deposit,rent:v.rent,fee:v.fee,start:v.start,end:v.end,payDay:c.payDay,agency:c.agency,agencyTel:c.agencyTel,memo:c.memo});
+      db.contracts.push(Object.assign(carryDeposit(c,v.deposit),{id:uid(),roomId:c.roomId,tenantId:c.tenantId,status:'active',endedOn:null,depositReturned:false,pro:true,prev:c.id,billFrom:billFromAfter(c,v.start),deposit:v.deposit,rent:v.rent,fee:v.fee,start:v.start,end:v.end,payDay:c.payDay,agency:c.agency,agencyTel:c.agencyTel,memo:c.memo}));
       save(); render(); toast('갱신했어요'); }});
 }
 function openPay(cid,ym,fill){
@@ -1584,7 +1591,7 @@ var AOPS={
     x.status='renewed'; x.endedOn=start<=x.end? addD(start,-1) : x.end;
     if(strayPays(x)>was) bad('새 계약 시작일 뒤로 이미 기록한 입금이 있어요. LeaseLog 에서 확인해 주세요.');
     var n={id:uid(),roomId:x.roomId,tenantId:x.tenantId,status:'active',endedOn:null,depositReturned:false,pro:true,prev:x.id,billFrom:billFromAfter(x,start),deposit:dep==null?x.deposit:dep,rent:rent==null?t.rent:rent,fee:fee==null?t.fee:fee,start:start,end:end,payDay:x.payDay,agency:x.agency,agencyTel:x.agencyTel,memo:x.memo};
-    db.contracts.push(n); return leaseOut(n);
+    db.contracts.push(Object.assign(n,carryDeposit(x,n.deposit))); return leaseOut(n);
   },
   cancel_renew:function(c){
     var x=nLease(c,['active']), p=prevOf(x), m=undoRenew(x); if(m) bad(m); return leaseOut(p);
