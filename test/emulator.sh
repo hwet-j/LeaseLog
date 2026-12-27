@@ -50,12 +50,14 @@ top(){ adb shell dumpsys activity activities | grep -E "topResumedActivity|mResu
 
 note "1) release APK"
 adb install -r out/signed/rent-aligned-signed.apk || fail=1
+# 앱이 죽었는지 로그에서 찾는다. "UiAutomation" 스레드는 화면을 읽는 uiautomator 도구의 것(앱에는 없음)이라, 그 도구가 끝나다 죽은 줄만 뺀다
+crashes(){ grep -E "$@" | grep -vE "FATAL EXCEPTION: UiAutomation"; }
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity
 sleep 10
 adb shell pidof $PKG >/dev/null || { echo "FAIL: app not running"; fail=1; }
 adb logcat -d > $OUT/logcat-release.txt
-if grep -E "FATAL EXCEPTION|VerifyError|NoClassDefFoundError|Rejecting class" $OUT/logcat-release.txt; then echo "FAIL: crash/verify error"; fail=1; fi
+if crashes "FATAL EXCEPTION|VerifyError|NoClassDefFoundError|Rejecting class" $OUT/logcat-release.txt; then echo "FAIL: crash/verify error"; fail=1; fi
 note "dex verify"; adb shell cmd package compile -m verify -f $PKG | tee $OUT/verify.txt
 grep -qi "success" $OUT/verify.txt || { echo "FAIL: dex verify"; fail=1; }
 shot release
@@ -213,7 +215,7 @@ adb shell am start -n $PKG/.MainActivity -a android.intent.action.VIEW -d "rentm
 sleep 3
 adb shell pidof $PKG >/dev/null || { echo "FAIL: app died on malformed intent"; fail=1; }
 adb logcat -d > $OUT/logcat-assistant.txt
-if grep -E "FATAL EXCEPTION|VerifyError" $OUT/logcat-assistant.txt; then echo "FAIL: crash during assistant intents"; fail=1; fi
+if crashes "FATAL EXCEPTION|VerifyError" $OUT/logcat-assistant.txt; then echo "FAIL: crash during assistant intents"; fail=1; fi
 
 # 앱 아이콘 바로가기: 등록돼 있고, 누르면 납부 화면이 열린다
 if adb shell dumpsys shortcut | grep -A400 "$PKG" | grep -q "id=unpaid"; then echo "PASS: shortcuts registered"; else echo "FAIL: shortcuts not registered"; fail=1; fi
@@ -232,7 +234,7 @@ sleep 3
 if adb shell dumpsys activity activities | grep -q "AssistantActivity"; then echo "OK: AssistantActivity started"; else echo "WARN: AssistantActivity not found in 3s (may have already finished)"; fi
 sleep 9
 if adb shell dumpsys activity activities | grep -q "AssistantActivity"; then echo "FAIL: AssistantActivity did not close itself"; fail=1; else echo "PASS: AssistantActivity closed itself"; fi
-adb logcat -d | grep -E "FATAL EXCEPTION|VerifyError" && { echo "FAIL: crash in assistant-bg"; fail=1; }
+adb logcat -d | crashes "FATAL EXCEPTION|VerifyError" && { echo "FAIL: crash in assistant-bg"; fail=1; }
 
 note "3-2) 비서 직접 저장 — 호실 추가 → 입주 → 계약서 → 퇴실이 투명 화면만으로 저장된다"
 mkop(){ python3 - "$1" "$2" <<'PY'
@@ -268,7 +270,7 @@ adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFA
 if wait_text "비서에 전달했어요" 90; then echo "PASS: warm-start query handled"; else echo "FAIL: warm-start query not handled"; dump_texts; fail=1; fi
 adb shell pidof $PKG >/dev/null || { echo "FAIL: app died on query"; fail=1; }
 adb logcat -d > $OUT/logcat-query.txt
-if grep -E "FATAL EXCEPTION|VerifyError|NoSuchMethodError" $OUT/logcat-query.txt; then echo "FAIL: crash during query"; fail=1; fi
+if crashes "FATAL EXCEPTION|VerifyError|NoSuchMethodError" $OUT/logcat-query.txt; then echo "FAIL: crash during query"; fail=1; fi
 # 참고용(실패 아님): 답장 인텐트가 비서 패키지로만 향했는지
 grep -E "hwetassistant://result" $OUT/logcat-query.txt | head -3 | sed 's/^/   reply-intent: /' || true
 
@@ -285,7 +287,7 @@ adb shell content query --uri content://com.rentmanager.app.assistant > $OUT/pro
 grep -qi "row" $OUT/provider-query.txt && { echo "FAIL: provider exposed rows via query"; fail=1; }
 adb shell pidof $PKG >/dev/null || { echo "FAIL: app died on provider call"; fail=1; }
 adb logcat -d > $OUT/logcat-provider.txt
-if grep -E "FATAL EXCEPTION|VerifyError|NoSuchMethodError" $OUT/logcat-provider.txt; then echo "FAIL: crash during provider calls"; fail=1; fi
+if crashes "FATAL EXCEPTION|VerifyError|NoSuchMethodError" $OUT/logcat-provider.txt; then echo "FAIL: crash during provider calls"; fail=1; fi
 adb logcat -d > $OUT/logcat-test.txt
-grep -E "FATAL EXCEPTION|VerifyError" $OUT/logcat-test.txt && fail=1
+crashes "FATAL EXCEPTION|VerifyError" $OUT/logcat-test.txt && fail=1
 echo "RESULT fail=$fail"; exit $fail
