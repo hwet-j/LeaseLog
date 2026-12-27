@@ -79,8 +79,8 @@ adb shell content query --uri content://media/external/images/media --projection
 adb install -r out-test/signed/rent-aligned-signed.apk || fail=1
 # 고르는 동안 시스템이 앱을 종료하면(예: 앱이 쓰는 글꼴 제공자인 Play 서비스가 재시작될 때 함께 종료) 고른 결과를 받을 화면이 사라진다.
 # 그 종료가 로그에 남은 경우에만 단계를 처음부터 다시 한다(최대 3회). 앱 충돌이나 그냥 전달되지 않은 경우는 그대로 실패다.
-# $1 = 단계에서 받은 로그 파일, $2 = 단계 시작 때의 앱 pid
-system_killed(){ grep -qE "ActivityManager: Killing $2:$PKG/.*depends on provider" "$1" && ! grep -A2 "FATAL EXCEPTION" "$1" | grep -q "Process: $PKG"; }
+# $1 = 단계에서 받은 로그 파일. 로그는 단계마다 비우므로 이 앱의 어느 pid 든 이번 단계의 것이다 (시작 직후 종료되면 pid 를 적기 전에 죽는다)
+system_killed(){ grep -qE "ActivityManager: Killing [0-9]+:$PKG/.*depends on provider" "$1" && ! grep -A2 "FATAL EXCEPTION" "$1" | grep -q "Process: $PKG"; }
 pick_step(){
 adb logcat -c
 adb shell am force-stop $PKG
@@ -137,7 +137,7 @@ grep -E "ActivityTaskManager|ActivityManager: (Kill|Process|Start proc)|lowmemor
 for try in 1 2 3; do
   pick_step
   grep -Eqi "chooser|resolver|intentresolver" $OUT/top-final.txt && break
-  grep -qE "ActivityManager: Killing $PID0:$PKG/.*depends on provider" $OUT/logcat-picker.txt || break
+  grep -qE "ActivityManager: Killing [0-9]+:$PKG/.*depends on provider" $OUT/logcat-picker.txt || break
   grep -A2 "FATAL EXCEPTION" $OUT/logcat-picker.txt | grep -q "Process: $PKG" && { echo "FAIL: crash in picker step"; fail=1; break; }
   echo "NOTE: system killed the app while the picker was open (try $try), running the step again"
 done
@@ -173,7 +173,7 @@ adb shell cat /sdcard/Download/ll-save-test.json > $OUT/saved.json 2>&1
 for try in 1 2 3; do
   save_step
   [ $saved = 1 ] && break
-  system_killed $OUT/logcat-save.txt "$PID0" || break
+  system_killed $OUT/logcat-save.txt || break
   echo "NOTE: system killed the app while the save screen was open (try $try), running the step again"
 done
 if grep -q '"hello":"월세"' $OUT/saved.json && [ $saved = 1 ]; then echo "PASS: file saved with content"; else echo "FAIL: file save"; cat $OUT/saved.json; dump_texts; fail=1; fi
@@ -203,7 +203,7 @@ grep -o "LL-FOLDER:.*" $OUT/logcat-folder.txt | head -2
 for try in 1 2 3; do
   folder_step
   grep -q "LL-FOLDER:" $OUT/logcat-folder.txt && break
-  system_killed $OUT/logcat-folder.txt "$PID0" || break
+  system_killed $OUT/logcat-folder.txt || break
   echo "NOTE: system killed the app while the folder screen was open (try $try), running the step again"
 done
 if grep -q "LL-FOLDER:wrote=true,deleted=true" $OUT/logcat-folder.txt; then echo "PASS: folder backup written, old file deleted"; else echo "FAIL: folder backup"; shot folder-fail; ui; dump_texts; fail=1; fi
