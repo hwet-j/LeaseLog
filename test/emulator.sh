@@ -299,13 +299,18 @@ c={"v":1,"id":sys.argv[1],"ts":int(time.time()*1000),"op":"query","what":sys.arg
 print('rentmanager://assistant?cmd='+urllib.parse.quote(json.dumps(c,separators=(',',':')),safe=''))
 PY
 }
+APPUID=$(adb shell pm list packages -U $PKG | tr -d '\r' | sed -n "s/^package:$PKG uid:\([0-9]*\).*/\1/p")
+[ -n "$APPUID" ] || { echo "FAIL: app uid not found"; fail=1; }
 adb shell am force-stop $PKG
 adb logcat -c
 adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkq query-cold-1 overview)" -p $PKG
-# 조회가 처리되면 앱 안에 "비서에 전달했어요" 안내가 잠깐 뜬다 (replyAssistant 브릿지 호출 → 비서 앱이 없으면 조용히 무시)
-if wait_text "비서에 전달했어요" 90; then echo "PASS: cold-start query handled (reply sent to bridge)"; else echo "FAIL: cold-start query not handled"; top; dump_texts; fail=1; fi
+# 앱이 비서 패키지로 보낸 답장 인텐트를 로그에서 센다. 화면 안내("비서에 전달했어요")는 8초만 떠서 느린 에뮬레이터가 놓칠 수 있다(안내는 test/assistant.test.mjs 가 확인)
+replies(){ adb logcat -d | grep "START u0" | grep "from uid $APPUID" | grep "dat=hwetassistant://result" | grep -cE "pkg=com\.hwetj\.assistant[ }]"; }
+wait_replies(){ local t=0; while [ $t -lt $2 ]; do [ "$(replies)" -ge "$1" ] && return 0; sleep 2; t=$((t+2)); done; return 1; }
+if wait_replies 1 90; then echo "PASS: cold-start query handled (reply sent to assistant package)"; else echo "FAIL: cold-start query not handled"; top; ui; dump_texts; fail=1; fi
 adb shell am start -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d "$(mkq query-warm-2 rooms)" -p $PKG
-if wait_text "비서에 전달했어요" 90; then echo "PASS: warm-start query handled"; else echo "FAIL: warm-start query not handled"; dump_texts; fail=1; fi
+if wait_replies 2 90; then echo "PASS: warm-start query handled"; else echo "FAIL: warm-start query not handled"; ui; dump_texts; fail=1; fi
+sleep 3 # 답장 직후 죽는 경우도 잡는다
 adb shell pidof $PKG >/dev/null || { echo "FAIL: app died on query"; fail=1; }
 adb logcat -d > $OUT/logcat-query.txt
 if crashes "FATAL EXCEPTION|VerifyError|NoSuchMethodError" $OUT/logcat-query.txt; then echo "FAIL: crash during query"; fail=1; fi

@@ -504,6 +504,7 @@ test('조회: 잘못된 조회·값은 ok:false 로 답하고, 같은 id 재전�
   assert.equal((await ask(page, { what: 'income', year: 1999 })).r.ok, false);
   const c = cmd({ op: 'query', what: 'rooms' });
   await send(page, c);
+  assert.ok(await page.getByText('비서에 전달했어요').isVisible(), '답한 뒤 화면에 안내가 뜬다');
   const n = await replies(page);
   await send(page, c); // 같은 id
   assert.equal(await replies(page), n, '재전송은 답하지 않음');
