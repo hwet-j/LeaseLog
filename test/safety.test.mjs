@@ -91,3 +91,16 @@ test('호실을 지우면 수리 기록과 사진도 함께 지워진다', async
   const d = await stored(page);
   assert.deepEqual([d.rooms.length, d.contracts.length, d.repairs.length, d.files.length], [0, 0, 0, 0]);
 });
+
+test('호실 탭의 미납 개월 수는 홈의 미납과 같고, 입금을 기록하면 바로 줄어든다', async () => {
+  const page = await open(); await seed(page);
+  const late = () => page.evaluate(() => {
+    const n = (tab, re) => { document.querySelector(`.tabs [data-t="${tab}"]`).click(); const m = re.exec(document.getElementById('main').textContent); return m ? Number(m[1]) : 0; };
+    return [n('home', /미납\s*(\d+)건/), n('rooms', /미납 (\d+)개월/)];
+  });
+  const [home, rooms] = await late();
+  assert.ok(home > 1);
+  assert.equal(rooms, home);
+  await page.evaluate(() => { const db = window.__rent.db, c = db.contracts[0], ym = window.__rent.allMonths(c)[0]; db.payments.push({ id: 'z', contractId: 'c', ym, paidOn: c.start, amount: 100000 }); window.__rent.render(); });
+  assert.equal((await late())[0], home - 1);
+});

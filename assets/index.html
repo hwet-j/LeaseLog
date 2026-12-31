@@ -117,7 +117,7 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--pri)
 'use strict';
 var A = window.Android;
 /* 앱 버전: apktool.yml 의 versionName 과 같아야 한다 (test/version.test.mjs 가 확인) */
-var APP_VERSION = '1.20.1';
+var APP_VERSION = '1.20.2';
 var UPDATE_URL = 'https://github.com/hwet-j/leaselog/releases/tag/latest';
 var UPDATE_API = 'https://api.github.com/repos/hwet-j/leaselog/releases/tags/latest';
 var updState = null; /* null(미확인) | 'checking' | 'fail' | {ver,url} */
@@ -160,7 +160,7 @@ function byId(arr,id){ for(var i=0;i<arr.length;i++) if(arr[i].id===id) return a
 /* ───────── 유틸 ───────── */
 function pad(n){ return String(n).padStart(2,'0'); }
 function ymd(d){ return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
-function today(){ return ymd(new Date()); }
+function today(){ return calc? calc.t : ymd(new Date()); }
 function pd(s){ return new Date(s+'T00:00:00'); }
 function diff(a,b){ return Math.round((pd(b)-pd(a))/864e5); }
 function addM(ym,n){ var p=ym.split('-').map(Number); var m=p[1]-1+n; var y=p[0]+Math.floor(m/12); m=((m%12)+12)%12; return y+'-'+pad(m+1); }
@@ -201,7 +201,8 @@ function fmtPhone(s){
   if(d.length<=10) return d.slice(0,3)+'-'+d.slice(3,6)+'-'+d.slice(6);
   return d.slice(0,3)+'-'+d.slice(3,7)+'-'+d.slice(7);
 }
-function natcmp(a,b){ return String(a).localeCompare(String(b),'ko',{numeric:true}); }
+var KO=new Intl.Collator('ko',{numeric:true}); /* 비교할 때마다 새로 만들면 느리다 */
+function natcmp(a,b){ return KO.compare(String(a),String(b)); }
 var toastT;
 function toast(m,ms){
   var old=document.querySelector('.toast'); if(old) old.remove();
@@ -238,7 +239,15 @@ function activeOf(roomId){ return db.contracts.filter(function(c){return c.roomI
 function limitOf(c){ return c.status==='active' ? c.end : (c.endedOn||c.end); }
 /* 청구를 시작하는 날. billFrom 은 갱신할 때 기존 계약이 이미 한 달치로 청구한 날들을 새 계약이 또 청구하지 않게 한다 */
 function billStart(c){ return c.billFrom&&c.billFrom>c.start? c.billFrom : c.start; }
+/* 화면을 한 번 그리는 동안에는 같은 계약·달을 여러 번 계산하지 않는다. 그리는 중에는 데이터가 바뀌지 않으므로 그동안만 기억하고 바로 버린다 */
+var calc=null;
+function once(f){ var o=calc; calc=o||{m:new Map(),s:new Map(),t:today()}; try{ return f(); } finally{ calc=o; } }
 function allMonths(c){
+  if(!calc) return monthsOf(c);
+  var l=calc.m.get(c); if(!l){ l=monthsOf(c); calc.m.set(c,l); }
+  return l.slice();
+}
+function monthsOf(c){
   var out=[]; var lim=limitOf(c); if(!c.start||!lim) return out;
   var st=billStart(c), ym=addM(st.slice(0,7),-1);
   for(var i=0;i<600;i++){ if(dayIn(c,ym)>=lim) break; if(dueNominal(c,ym)>st) out.push(ym); ym=addM(ym,1); }
@@ -316,6 +325,11 @@ function payFor(c,ym){
 }
 function paidSum(c,ym){ return payFor(c,ym).reduce(function(s,p){return s+n0(p.amount);},0); }
 function mstat(c,ym){
+  if(!calc) return mstatOf(c,ym);
+  var m=calc.s.get(c); if(!m){ m={}; calc.s.set(c,m); }
+  return m[ym]||(m[ym]=mstatOf(c,ym));
+}
+function mstatOf(c,ym){
   var tm=termsAt(c,ym), due=tm.rent+tm.fee, paid=paidSum(c,ym), d=dueOf(c,ym), days=diff(d,today());
   var k=c.pro===true? clipOf(c,ym) : null; if(k&&k.part){ tm={rent:proCut(c,ym,tm.rent),fee:proCut(c,ym,tm.fee)}; due=tm.rent+tm.fee; }
   var o={rent:tm.rent,fee:tm.fee,due:due,part:k&&k.part? k : null,paid:paid,dd:d,days:days,remain:Math.max(0,due-paid),over:Math.max(0,paid-due)};
@@ -350,7 +364,8 @@ var TABS=[['home','홈','home'],['rooms','호실','rooms'],['tenants','세입자
 function go(s){ nav.stack.push(s); render(true); }
 function setTab(t){ nav.tab=t; nav.stack=[]; render(true); }
 
-function render(reset){
+function render(reset){ return once(function(){ return draw(reset); }); }
+function draw(reset){
   payIdx=null;
   var prev=document.getElementById('main'); var st=prev&&!reset? prev.scrollTop:0;
   var top=nav.stack[nav.stack.length-1];
@@ -475,7 +490,7 @@ function roomCard(r){
   if(c){
     var ten=byId(db.tenants,c.tenantId)||{}; var cur=today().slice(0,7);
     var chip=''; if(allMonths(c).indexOf(cur)>=0){ var s=mstat(c,cur); chip='<span class="chip c-'+s.k+'">'+esc(s.l)+'</span>'; }
-    var late=arrears().filter(function(x){return x.c.id===c.id;}).length;
+    var late=allMonths(c).filter(function(ym){ var s=mstat(c,ym); return s.k!=='paid'&&s.days>0; }).length;
     if(late>1) chip='<span class="chip c-late">미납 '+late+'개월</span>';
     h='<div class="rcard tap" data-act="room" data-id="'+r.id+'"><div class="rname">'+esc(r.name)+'</div><div class="grow"><div><b>'+esc(ten.name||'')+'</b></div><div class="sub">월세 '+man(curTerms(c).rent)+(curTerms(c).fee?' + 관리비 '+man(curTerms(c).fee):'')+'</div><div class="sub">만기 '+kd(c.end)+' · '+dday(c.end)+'</div></div><div class="r">'+chip+'</div></div>';
   } else {
@@ -1836,7 +1851,8 @@ function aQuery(id,c){
  * 값은 op:'query' 의 data 와 정확히 같고, 연락처·주민번호·보호자·계좌·메모는 들어가지 않는다. */
 var SNAP_MAX=350000, SNAP_YEARS=5, SNAP_MONTHS=24, snapTimer=null;
 function utf8len(s){ try{ return unescape(encodeURIComponent(s)).length; }catch(e){ return s.length*3; } }
-function buildSnapshot(){
+function buildSnapshot(){ return once(makeSnapshot); }
+function makeSnapshot(){
   var cy=new Date().getFullYear(), cur=today().slice(0,7), ys={}, ms={}; ys[cy]=1; ms[cur]=1;
   db.payments.forEach(function(p){ if(!p.paidOn) return; var y=Number(p.paidOn.slice(0,4)); if(y>=2000&&y<=2100) ys[y]=1; if(/^\d{4}-\d{2}/.test(p.paidOn)) ms[p.paidOn.slice(0,7)]=1; });
   var years=Object.keys(ys).map(Number).sort(function(a,b){return b-a;}).slice(0,SNAP_YEARS);
